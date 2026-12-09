@@ -33,7 +33,7 @@ fn srgb_to_linear_lut() -> &'static [f32; 256] {
 /// back to the exact `powf` formula.
 #[cold]
 #[inline(never)]
-fn linear_to_srgb_ch_exact(c: f32) -> u8 {
+pub fn linear_to_srgb_ch_exact(c: f32) -> u8 {
     let s = 1.055 * c.powf(1.0 / 2.4) - 0.055;
     (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
 }
@@ -94,10 +94,10 @@ pub fn srgb_to_oklab(rgb: [u8; 3]) -> [f32; 3] {
     ]
 }
 
-/// Pre-multiply OKLab `(a, b)` into the `(dl, dm, ds)` LMS offsets used by `oklab_plan_to_srgb`.
+/// Pre-multiply OKLab `(a, b)` into the `(dl, dm, ds)` LMS offsets used by [`oklab_plan_to_srgb`].
 #[inline(always)]
 #[allow(clippy::excessive_precision)]
-fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
+pub fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
     [
         0.3963377774 * a + 0.2158037573 * b,
         -0.1055613458 * a - 0.0638541728 * b,
@@ -109,7 +109,7 @@ fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
 /// chroma offsets, with smooth radial linear-sRGB gamut preservation.
 #[inline(always)]
 #[allow(clippy::excessive_precision)]
-fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
+pub fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
     let l_p = l_new + dl;
     let m_p = l_new + dm;
     let s_p = l_new + ds;
@@ -162,4 +162,60 @@ pub fn lerp_oklab_rgba(c0: [u8; 4], c1: [u8; 4], t: f32) -> [u8; 4] {
     let [r, g, b] = oklab_to_srgb(std::array::from_fn(|k| p[k] + t * (q[k] - p[k])));
     let a = f32::from(c0[3]) + t * (f32::from(c1[3]) - f32::from(c0[3]));
     [r, g, b, a.round().clamp(0.0, 255.0) as u8]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ref_srgb_to_linear(u: u8) -> f32 {
+        let c = (u as f32) * (1.0 / 255.0);
+        if c <= 0.04045 {
+            c * (1.0 / 12.92)
+        } else {
+            ((c + 0.055) * (1.0 / 1.055)).powf(2.4)
+        }
+    }
+
+    fn ref_linear_to_srgb(c: f32) -> u8 {
+        let c = c.clamp(0.0, 1.0);
+        let s = if c <= 0.0031308 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+    }
+
+    #[test]
+    fn srgb_and_cbrt_luts_match_powf_reference() {
+        let s2l = srgb_to_linear_lut();
+        for u in 0..=255u8 {
+            assert_eq!(
+                s2l[usize::from(u)].to_bits(),
+                ref_srgb_to_linear(u).to_bits()
+            );
+        }
+
+        let mut max_lsb_err = 0u8;
+        for k in 0..=100_000u32 {
+            let c = (k as f32) / 100_000.0;
+            let got = linear_to_srgb_ch(c);
+            let exp = ref_linear_to_srgb(c);
+            max_lsb_err = max_lsb_err.max(got.abs_diff(exp));
+        }
+        assert_eq!(max_lsb_err, 0, "linear_to_srgb_ch must be 0-LSB exact");
+
+        assert_eq!(fast_cbrt_nonneg_f32(0.0), 0.0);
+        assert_eq!(fast_cbrt_nonneg_f32(-1.0), 0.0);
+        let mut max_rel = 0.0f32;
+        for k in 1..=20_000u32 {
+            let x = ((k as f32) / 20_000.0).powi(3);
+            let got = fast_cbrt_nonneg_f32(x);
+            let exp = x.powf(1.0 / 3.0);
+            let rel = (got - exp).abs() / exp.max(1e-30);
+            max_rel = max_rel.max(rel);
+        }
+        assert!(max_rel < 1e-6, "fast_cbrt max rel err {max_rel:e} >= 1e-6");
+    }
 }

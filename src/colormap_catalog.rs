@@ -29,7 +29,7 @@ impl std::fmt::Debug for ColormapLut {
 /// Where a byte value (rio-tiler's `rescale_u8`) goes in `ColormapLut::nodata_plte`: as
 /// arithmetic, not a table, so the loops that call it stay vectorised.
 #[inline(always)]
-pub(crate) fn nodata_index(v: u8, merged: u8) -> u8 {
+pub fn nodata_index(v: u8, merged: u8) -> u8 {
     v + u8::from(v < merged)
 }
 

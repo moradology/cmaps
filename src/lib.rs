@@ -32,6 +32,6 @@ pub use color_formula::{ColorFormula, LutThenSaturation, RgbLutRefs};
 pub use colormap::{ColormapLut, ColormapName, ColormapSpace, CustomColormap, build_nodata_plte};
 pub use colormap_catalog::{
     COLORMAP_CATALOG_NAMES, catalog_lut, lookup_catalog_index, lookup_catalog_index_const,
-    try_catalog_lut,
+    nodata_index, try_catalog_lut,
 };
 pub use error::{ColorFormulaError, ParseColormapError};
