@@ -425,3 +425,21 @@ fn stale_full_length_oklab_cache_is_ignored() {
         assert_eq!(stale.lookup(v, 0.0, 1.0), [0, 0, 0, 255], "v {v}");
     }
 }
+
+#[test]
+fn linear_from_stops_caps_input_count_before_dedup() {
+    // The cap bounds the input size, so identical finite stops over the cap are rejected;
+    // fuzz target `custom_map` relies on this contract.
+    let n = CustomColormap::MAX_ENTRIES + 1;
+    let err = CustomColormap::linear_from_stops(vec![(1.0, [1; 4]); n], true, ColormapSpace::Srgb)
+        .unwrap_err();
+    assert_eq!(err.kind(), ParseColormapErrorKind::TooManyEntries);
+    assert!(
+        CustomColormap::linear_from_stops(
+            vec![(1.0, [1; 4]); CustomColormap::MAX_ENTRIES],
+            true,
+            ColormapSpace::Srgb
+        )
+        .is_ok()
+    );
+}

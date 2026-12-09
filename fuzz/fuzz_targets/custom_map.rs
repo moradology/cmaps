@@ -209,7 +209,12 @@ fn fuzz_json(
 fn fuzz_ramp(stops: &[(Key, [u8; 4])], space: &Space, probes: &[Probe]) {
     let raw: Vec<(f32, [u8; 4])> = stops.iter().map(|(k, c)| (k.value(), *c)).collect();
     let Ok(cmap) = CustomColormap::linear_from_stops(raw.clone(), true, space.into()) else {
-        assert!(raw.is_empty() || raw.iter().any(|(k, _)| !k.is_finite()));
+        // The entry cap applies to the input count (before de-duplication).
+        assert!(
+            raw.is_empty()
+                || raw.len() > CustomColormap::MAX_ENTRIES
+                || raw.iter().any(|(k, _)| !k.is_finite())
+        );
         return;
     };
     let CustomColormap::Linear { stops: sorted, .. } = &cmap else {
