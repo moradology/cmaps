@@ -37,3 +37,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## License
 
 `MIT AND BSD-3-Clause AND Apache-2.0` — Rust code is [MIT](LICENSE); embedded palette data and test-vector attributions are in [NOTICE](NOTICE) and [PROVENANCE.md](PROVENANCE.md), with full upstream license texts in [LICENSES/](LICENSES/). `scripts/gen_colormaps.py --verify` reproduces the palette table from the pinned `rio-tiler` release.
+
+## Fuzzing
+
+`fuzz/` holds [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) targets (not published with the crate):
+
+- `custom_map` — JSON and structured `CustomColormap` inputs; checks no panics, size caps, weights in `[0, 1]`, monotone ramps, and agreement with an f64 reference.
+- `formula_buffer` — `ColorFormula::apply_buffer_in_place` equals per-pixel `apply_rgb` for any buffer length and stride.
+
+```sh
+cargo +nightly fuzz run custom_map
+```
