@@ -12,11 +12,12 @@ publishing to crates.io.**
 |------|--------|
 | Export source | `rio_tiler.colormap.cmap` from `rio-tiler` **9.4.14** (all 211 entries, resampled to 256 RGBA) |
 | Upstream | <https://github.com/cogeotiff/rio-tiler> |
-| License | BSD-3-Clause, Copyright (c) 2017-2025 Development Seed and rio-tiler contributors |
+| License | BSD-3-Clause, Copyright (c) 2021 cogeotiff (full text: `LICENSES/BSD-3-Clause-rio-tiler.txt`) |
 | Integrity | FNV-1a/64 of all RGBA words, checked by `embedded_catalog_matches_reference_hash` (`0x0298f5c1a48cd5ce`) |
 
-The original generator script (`benches/gen_colormaps.py` in the `cogzilla` repository) is not
-included here. The attribution text was carried over from `cogzilla/NOTICE`.
+`scripts/gen_colormaps.py` regenerates the table from the pinned `rio-tiler` release and
+`--verify` checks it byte-for-byte: `uv run scripts/gen_colormaps.py --verify` (the script's
+inline metadata pins `rio-tiler==9.4.14`, and it refuses to run against any other version).
 
 ## Palette families inside the 211 entries (107 base names, most with an `_r` reversed twin)
 
@@ -44,15 +45,15 @@ upstream's data files; treat it as an audit checklist, not a legal conclusion.
 * Aliases `grey`, `grayscale`, `ndvi` → existing catalog entries; no extra data.
 * `rio-color` formula semantics (`Gamma`, `Sigmoidal`, `Saturation`) are reimplemented from the
   published `color-operations` 0.4.0 behaviour (rio-tiler 9.4.14); test vectors in
-  `tests/data/color_formula_rio.txt` were generated from that implementation (BSD-3-Clause,
-  Development Seed / Mapbox rio-color contributors).
+  `tests/data/color_formula_rio.txt` were generated from that implementation (MIT,
+  Vincent Sarago / Mapbox; full text: `LICENSES/MIT-color-operations.txt`).
 * `oklab` module implements Björn Ottosson's OKLab transform (public domain / MIT, per the
   author's reference implementation).
 
 ## Pre-release checklist
 
 - [ ] Confirm per-family licenses above against upstream sources at the pinned versions.
-- [ ] Ship third-party notices (ColorBrewer Apache-2.0 notice, cmocean MIT notice, rio-tiler BSD-3
-      notice, matplotlib license) alongside the crate or in `LICENSE`/`NOTICE`.
-- [ ] Decide whether to publish the data under a separate "data" license note, since the crate
-      `license = "MIT"` field covers the code only.
+- [x] Ship full upstream texts in `LICENSES/`: rio-tiler BSD-3-Clause, Apache-2.0 (ColorBrewer,
+      Turbo), MIT (cmocean, color-operations), with attribution in `NOTICE`.
+- [ ] Matplotlib license (PSF-based) is referenced by URL in `NOTICE` but its text is not shipped.
+- [x] Crate `license` is the compound `MIT AND BSD-3-Clause AND Apache-2.0`.

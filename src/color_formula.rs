@@ -102,6 +102,9 @@ impl Pending {
 }
 
 impl ColorFormula {
+    /// Parse and compile a formula such as `"Gamma RGB 1.5 Sigmoidal RGB 15 0.35 Saturation 1.2"`.
+    ///
+    /// Formulas longer than 2048 bytes or compiling to more than 32 stages are rejected.
     pub fn parse(formula: &str) -> Result<Self, ColorFormulaError> {
         Self::parse_inner(formula).map_err(ColorFormulaError::new)
     }
@@ -225,6 +228,7 @@ impl ColorFormula {
         }
     }
 
+    /// Apply the formula to one RGB pixel.
     #[inline(always)]
     pub fn apply_rgb(&self, mut r: u8, mut g: u8, mut b: u8) -> (u8, u8, u8) {
         for stage in &self.stages {
@@ -252,6 +256,11 @@ impl ColorFormula {
         (r, g, b)
     }
 
+    /// Apply the formula in place to interleaved pixels of `stride` bytes (RGB first).
+    ///
+    /// Each complete pixel gets [`Self::apply_rgb`] on its first three bytes; bytes past the
+    /// first three of a pixel and a trailing partial pixel are left untouched. With `stride == 4`
+    /// pixels whose fourth (alpha) byte is `0` are skipped. `stride < 3` is a no-op.
     pub fn apply_buffer_in_place(&self, buf: &mut [u8], stride: usize) {
         if stride < 3 {
             return;

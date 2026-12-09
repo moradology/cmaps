@@ -9,27 +9,32 @@ and test vectors in `tests/data/color_formula_rio.txt` are derived from
 `color-operations` 0.4.0. Downstream binary distributions should retain these
 attributions:
 
-1. rio-tiler & rio-color / color-operations
+1. rio-tiler (colormap export)
    https://github.com/cogeotiff/rio-tiler
-   https://github.com/cogeotiff/color-operations
-   License: BSD-3-Clause (https://opensource.org/license/bsd-3-clause)
-   Copyright (c) 2017-2025, Development Seed and rio-tiler / rio-color contributors.
+   License: BSD-3-Clause — full text in LICENSES/BSD-3-Clause-rio-tiler.txt
+   Copyright (c) 2021, cogeotiff.
    No endorsement by the copyright holders or contributors is implied.
+
+1b. color-operations / rio-color (formula test vectors)
+   https://github.com/vincentsarago/color-operations
+   https://github.com/mapbox/rio-color
+   License: MIT — full text in LICENSES/MIT-color-operations.txt
+   Copyright (c) 2022 Vincent Sarago; Copyright (c) 2015 Mapbox.
 
 2. ColorBrewer colormaps (via matplotlib / rio-tiler)
    https://colorbrewer2.org/
-   License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   License: Apache-2.0 — full text in LICENSES/Apache-2.0.txt
    Copyright (c) 2002, Cynthia Brewer, Mark Harrower, and The Pennsylvania State University.
 
 3. Google Turbo colormap (via matplotlib / rio-tiler)
    https://research.google/blog/turbo-an-improved-rainbow-colormap-for-visualization/
-   License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   License: Apache-2.0 — full text in LICENSES/Apache-2.0.txt
    Copyright 2019 Google LLC.
 
 4. cmocean colormaps (via rio-tiler)
    https://matplotlib.org/cmocean/
-   License: MIT (https://opensource.org/license/mit)
-   Copyright (c) 2015, Kristen Thyng.
+   License: MIT — full text in LICENSES/MIT-cmocean.txt
+   Copyright (c) 2015 Kristen M. Thyng.
 
 5. Matplotlib colormaps (via rio-tiler)
    https://matplotlib.org/

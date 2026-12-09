@@ -9,7 +9,32 @@ description = "211 built-in colormaps, zero-allocation 256-entry LUTs, and rio-c
 readme = "README.md"
 keywords = ["colormap", "color", "palette", "raster", "gis"]
 categories = ["graphics", "science", "multimedia::images", "wasm"]
-include = ["src/**", "tests/**", "scripts/**", "README.md", "LICENSE", "NOTICE", "PROVENANCE.md"]
+include = [
+    "src/**",
+    "tests/**",
+    "examples/**",
+    "scripts/**",
+    "LICENSES/**",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "PROVENANCE.md",
+]
+
+[features]
+default = ["catalog", "json"]
+## The 211 built-in colormaps (~216 KB of embedded palette data).
+catalog = []
+## TiTiler custom JSON colormap parsing.
+json = ["dep:serde_json"]
 
 [dependencies]
-serde_json = "1"
+serde_json = { version = "1", optional = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[[example]]
+name = "quickstart"
+required-features = ["catalog"]

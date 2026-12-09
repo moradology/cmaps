@@ -29,10 +29,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Trade-offs & provenance
 
-- **Binary size:** the embedded table (`colormaps_all.bin`) adds ~216 KiB of static data to your binary in exchange for zero runtime decompression (no `flate2` dependency).
-- **`serde_json` dependency:** required today for `CustomColormap` JSON parsing.
+- **Binary size:** the embedded table (`colormaps_all.bin`) adds ~216 KiB of static data to your binary in exchange for zero runtime decompression (no `flate2` dependency). It sits behind the default-on `catalog` feature; build with `default-features = false` to drop it.
+- **`serde_json` dependency:** only with the default-on `json` feature, which provides `CustomColormap` / `ColormapLut` JSON parsing (capped at 1 MiB and 4096 entries).
+- **MSRV:** Rust 1.88. CI covers x86_64 and aarch64 Linux plus `wasm32-unknown-unknown` with and without default features.
 - **License review pending:** the code is MIT, but the palette values derive from upstream projects (`matplotlib`, `cmocean`, ColorBrewer, `rio-tiler`). See [PROVENANCE.md](PROVENANCE.md)—several palettes still need upstream attribution verification before any public crates.io release.
 
 ## License
 
-`MIT AND BSD-3-Clause AND Apache-2.0` — Rust code is [MIT](LICENSE); embedded palette data and test-vector attributions are in [NOTICE](NOTICE) and [PROVENANCE.md](PROVENANCE.md).
+`MIT AND BSD-3-Clause AND Apache-2.0` — Rust code is [MIT](LICENSE); embedded palette data and test-vector attributions are in [NOTICE](NOTICE) and [PROVENANCE.md](PROVENANCE.md), with full upstream license texts in [LICENSES/](LICENSES/). `scripts/gen_colormaps.py --verify` reproduces the palette table from the pinned `rio-tiler` release.

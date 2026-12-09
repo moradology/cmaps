@@ -1,7 +1,11 @@
+//! Custom (JSON) colormaps, interpolation spaces, and built-in colormap names.
+
 use crate::error::{ParseColormapError, ParseColormapErrorKind};
 use std::collections::HashMap;
+#[cfg(feature = "catalog")]
 use std::sync::OnceLock;
 
+#[cfg(feature = "json")]
 /// Parse a single RGBA channel from JSON: integer or integral float in `0..=255`.
 fn parse_json_channel(v: &serde_json::Value) -> Option<u8> {
     if let Some(u) = v.as_u64() {
@@ -15,6 +19,7 @@ fn parse_json_channel(v: &serde_json::Value) -> Option<u8> {
     }
 }
 
+#[cfg(feature = "json")]
 /// Parse a TiTiler JSON color value: `[r, g, b]` / `[r, g, b, a]` (integers or integral floats in
 /// `0..=255`) or hex `"#rgb"` / `"#rgba"` / `"#rrggbb"` / `"#rrggbbaa"`.
 pub(crate) fn parse_json_rgba(v: &serde_json::Value) -> Option<[u8; 4]> {
@@ -65,6 +70,7 @@ pub(crate) fn parse_json_rgba(v: &serde_json::Value) -> Option<[u8; 4]> {
     None
 }
 
+#[cfg(feature = "json")]
 fn truncate_key_for_error(k: &str) -> std::borrow::Cow<'_, str> {
     const MAX_CHARS: usize = 64;
     match k.char_indices().nth(MAX_CHARS) {
@@ -73,6 +79,7 @@ fn truncate_key_for_error(k: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+#[cfg(feature = "json")]
 pub(crate) fn check_json_len(json_str: &str) -> Result<(), ParseColormapError> {
     if json_str.len() > CustomColormap::MAX_JSON_BYTES {
         return Err(ParseColormapError::with_kind(
@@ -167,6 +174,7 @@ impl CustomColormap {
         }
     }
 
+    #[cfg(feature = "json")]
     /// Parse a TiTiler custom JSON colormap (object for discrete classes, array for intervals),
     /// returning `Err` on empty `{}` / `[]`. Use [`Self::parse_opt`] for TiTiler HTTP parity
     /// where empty `{}` / `[]` means "no colormap".
@@ -177,6 +185,7 @@ impl CustomColormap {
         Self::from_json_str_with_type(json_str, rescale_explicit, false)
     }
 
+    #[cfg(feature = "json")]
     /// Parse a TiTiler custom JSON colormap with optional `colormap_type=linear` interpolation,
     /// returning `Err` on empty `{}` / `[]`. Use [`Self::parse_opt`] for TiTiler HTTP parity
     /// where empty `{}` / `[]` means "no colormap".
@@ -189,6 +198,7 @@ impl CustomColormap {
             .ok_or_else(|| ParseColormapError::new("colormap JSON must contain at least one entry"))
     }
 
+    #[cfg(feature = "json")]
     /// Parse a TiTiler custom JSON colormap with optional `colormap_type=linear` interpolation.
     ///
     /// Empty JSON objects (`{}`) and arrays (`[]`) return `Ok(None)`, matching TiTiler /
@@ -209,6 +219,7 @@ impl CustomColormap {
         Self::from_json_value(&val, rescale_explicit, linear)
     }
 
+    #[cfg(feature = "json")]
     /// Build a custom colormap from decoded JSON, treating empty maps as absent.
     ///
     /// Colormaps with more than [`Self::MAX_ENTRIES`] entries are rejected with
@@ -260,6 +271,7 @@ impl CustomColormap {
         .with_space(space))
     }
 
+    #[cfg(feature = "json")]
     fn from_json_value_inner(
         val: &serde_json::Value,
         rescale_explicit: bool,
@@ -558,8 +570,8 @@ impl std::str::FromStr for ColormapSpace {
     }
 }
 
-pub use crate::colormap_catalog::ColormapLut;
-use crate::colormap_catalog::nodata_index;
+pub use crate::lut::ColormapLut;
+use crate::lut::nodata_index;
 
 impl ColormapLut {
     /// Closest-color-neighbor 256-entry RGB palette for indexed PNGs with transparent nodata
@@ -587,6 +599,7 @@ pub fn build_nodata_plte(rgb: &[[u8; 3]; 256]) -> ([u8; 768], u8) {
     (nodata_plte, nodata_merged)
 }
 
+#[cfg(feature = "catalog")]
 const fn identity_grayscale_rgb() -> [[u8; 3]; 256] {
     let mut table = [[0u8; 3]; 256];
     let mut i = 0usize;
@@ -598,9 +611,15 @@ const fn identity_grayscale_rgb() -> [[u8; 3]; 256] {
     table
 }
 
+#[cfg(feature = "catalog")]
 /// Spellings not present in `rio-tiler`'s 211-entry catalog that alias an existing catalog ramp.
 const ALIASES: &[(&str, &str)] = &[("grey", "gray"), ("grayscale", "gray"), ("ndvi", "rdylgn")];
 
+#[cfg(feature = "catalog")]
+/// A built-in colormap: one of the 211 `rio-tiler` catalog entries or the identity grayscale ramp.
+///
+/// Parse with [`str::parse`] / [`ColormapName::from_str_opt`] (case-insensitive, with the
+/// aliases `grey`, `grayscale` and `ndvi`), then call [`ColormapName::lut`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ColormapName {
     /// Identity 0..=255 grayscale ramp used when a single-band raster is drawn without a
@@ -610,40 +629,50 @@ pub enum ColormapName {
     Catalog(u16),
 }
 
+#[cfg(feature = "catalog")]
 impl ColormapName {
     /// Named catalog constants so internal defaults and explicit colormap lookups
     /// resolve to the exact same `Catalog(idx)` entry and LUT bytes.
+    /// The `viridis` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Viridis: Self = Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const(
         "viridis",
     ));
+    /// The `magma` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Magma: Self =
         Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const("magma"));
+    /// The `plasma` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Plasma: Self = Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const(
         "plasma",
     ));
+    /// The `inferno` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Inferno: Self = Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const(
         "inferno",
     ));
+    /// The `turbo` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Turbo: Self =
         Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const("turbo"));
+    /// The `terrain` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Terrain: Self = Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const(
         "terrain",
     ));
+    /// The `coolwarm` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Coolwarm: Self = Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const(
         "coolwarm",
     ));
+    /// The `rdylgn (alias `ndvi`)` catalog colormap.
     #[allow(non_upper_case_globals)]
     pub const Ndvi: Self = Self::Catalog(crate::colormap_catalog::lookup_catalog_index_const(
         "rdylgn",
     ));
 
+    /// Canonical lowercase name (`"grayscale"` for [`ColormapName::Grayscale`]).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Grayscale => "grayscale",
@@ -654,6 +683,8 @@ impl ColormapName {
         }
     }
 
+    /// Case-insensitive lookup by catalog name or alias, `None` when unknown. Unlike
+    /// [`str::parse`], this does not trim whitespace.
     pub fn from_str_opt(s: &str) -> Option<Self> {
         let lower = s.to_ascii_lowercase();
         let canonical = ALIASES
@@ -663,6 +694,9 @@ impl ColormapName {
         crate::colormap_catalog::lookup_catalog_index(canonical).map(Self::Catalog)
     }
 
+    /// The static 256-entry LUT for this colormap (built once, never reallocated).
+    ///
+    /// Out-of-range [`ColormapName::Catalog`] indices clamp to the last catalog entry.
     pub fn lut(self) -> &'static ColormapLut {
         match self {
             Self::Catalog(idx) => crate::colormap_catalog::catalog_lut(idx),
@@ -674,12 +708,14 @@ impl ColormapName {
     }
 }
 
+#[cfg(feature = "catalog")]
 impl std::fmt::Display for ColormapName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
 }
 
+#[cfg(feature = "catalog")]
 impl std::str::FromStr for ColormapName {
     type Err = ParseColormapError;
 
@@ -693,5 +729,5 @@ impl std::str::FromStr for ColormapName {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "json", feature = "catalog"))]
 mod tests;
