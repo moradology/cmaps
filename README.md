@@ -35,4 +35,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## License
 
-[MIT](LICENSE) (code); see [PROVENANCE.md](PROVENANCE.md) for palette data.
+`MIT AND BSD-3-Clause AND Apache-2.0` — Rust code is [MIT](LICENSE); embedded palette data and test-vector attributions are in [NOTICE](NOTICE) and [PROVENANCE.md](PROVENANCE.md).

@@ -1,0 +1,43 @@
+cmaps — Third-Party Data & Test Vector Notices
+==============================================
+
+The Rust source code in this crate is licensed under the MIT License (see LICENSE).
+
+The embedded 211-colormap table in `src/colormaps_all.bin` is exported from
+`rio-tiler` 9.4.14 (`rio_tiler.colormap.cmap`) using `scripts/gen_colormaps.py`,
+and test vectors in `tests/data/color_formula_rio.txt` are derived from
+`color-operations` 0.4.0. Downstream binary distributions should retain these
+attributions:
+
+1. rio-tiler & rio-color / color-operations
+   https://github.com/cogeotiff/rio-tiler
+   https://github.com/cogeotiff/color-operations
+   License: BSD-3-Clause (https://opensource.org/license/bsd-3-clause)
+   Copyright (c) 2017-2025, Development Seed and rio-tiler / rio-color contributors.
+   No endorsement by the copyright holders or contributors is implied.
+
+2. ColorBrewer colormaps (via matplotlib / rio-tiler)
+   https://colorbrewer2.org/
+   License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   Copyright (c) 2002, Cynthia Brewer, Mark Harrower, and The Pennsylvania State University.
+
+3. Google Turbo colormap (via matplotlib / rio-tiler)
+   https://research.google/blog/turbo-an-improved-rainbow-colormap-for-visualization/
+   License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   Copyright 2019 Google LLC.
+
+4. cmocean colormaps (via rio-tiler)
+   https://matplotlib.org/cmocean/
+   License: MIT (https://opensource.org/license/mit)
+   Copyright (c) 2015, Kristen Thyng.
+
+5. Matplotlib colormaps (via rio-tiler)
+   https://matplotlib.org/
+   License: Matplotlib License (PSF-based; https://matplotlib.org/stable/users/project/license.html)
+   Perceptual maps (viridis, magma, plasma, inferno, cividis): CC0-1.0 upstream.
+
+6. OKLab color space conversion (`src/oklab.rs`)
+   Based on the reference algorithm by Bjorn Ottosson (MIT / public domain).
+   https://bottosson.github.io/posts/oklab/
+
+See PROVENANCE.md for the per-palette family breakdown.
