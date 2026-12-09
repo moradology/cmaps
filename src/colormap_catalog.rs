@@ -66,7 +66,11 @@ impl ColormapLut {
     }
 
     /// Parse TiTiler custom JSON colormap `{"0":[r,g,b,a], "128":"#rrggbb", ...}`.
+    ///
+    /// Shares the size limits of [`crate::CustomColormap::parse_opt`]
+    /// ([`crate::CustomColormap::MAX_JSON_BYTES`] and [`crate::CustomColormap::MAX_ENTRIES`]).
     pub fn from_json_str(json_str: &str) -> Result<Self, ParseColormapError> {
+        crate::colormap::check_json_len(json_str)?;
         let val: serde_json::Value = serde_json::from_str(json_str)
             .map_err(|e| ParseColormapError::new(format!("invalid colormap JSON: {e}")))?;
         let obj = val.as_object().ok_or_else(|| {
@@ -74,6 +78,7 @@ impl ColormapLut {
                 "colormap JSON must be an object mapping index -> [r,g,b(,a)] or #rrggbb(aa)",
             )
         })?;
+        crate::colormap::check_entry_count(obj.len())?;
         let mut rgba_u32 = [0u32; 256];
         let mut rgb = [[0u8; 3]; 256];
         for (k, v) in obj {

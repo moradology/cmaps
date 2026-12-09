@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::ParseColormapErrorKind;
 
 #[test]
 fn sparse_classes_are_exact_and_last_matching_interval_wins() {
@@ -220,4 +221,173 @@ fn custom_colormap_empty_is_none_in_parse_opt_and_malformed_is_rejected() {
     assert_eq!(interval.lookup(5.0, 0.0, 1.0), [10, 20, 30, 255]);
     assert_eq!(interval.lookup(1e30, 0.0, 1.0), [255, 0, 0, 0x88]);
     assert_eq!(interval.lookup(f32::MAX, 0.0, 1.0), [255, 0, 0, 0x88]);
+}
+
+fn gray_ramp(lo: f32, hi: f32) -> CustomColormap {
+    CustomColormap::linear_from_stops(
+        vec![(lo, [0, 0, 0, 255]), (hi, [255, 255, 255, 255])],
+        true,
+        ColormapSpace::Srgb,
+    )
+    .unwrap()
+}
+
+#[test]
+fn linear_ramp_with_extreme_finite_stops_weights_midpoint_at_half() {
+    // -3e38 - 3e38 overflows f32 to inf; the weight must still be 0.5, not 0.
+    let ramp = gray_ramp(-3e38, 3e38);
+    assert_eq!(ramp.lookup(0.0, 0.0, 1.0), [128, 128, 128, 255]);
+    let ramp = gray_ramp(-f32::MAX, f32::MAX);
+    assert_eq!(ramp.lookup(0.0, 0.0, 1.0), [128, 128, 128, 255]);
+    // A quarter of the way along.
+    assert_eq!(ramp.lookup(-f32::MAX / 2.0, 0.0, 1.0), [64, 64, 64, 255]);
+    // Exact extreme stops and beyond-range values clamp to the end colors.
+    assert_eq!(ramp.lookup(-f32::MAX, 0.0, 1.0), [0, 0, 0, 255]);
+    assert_eq!(ramp.lookup(f32::MAX, 0.0, 1.0), [255; 4]);
+    assert_eq!(ramp.lookup(f32::NEG_INFINITY, 0.0, 1.0), [0, 0, 0, 255]);
+    assert_eq!(ramp.lookup(f32::INFINITY, 0.0, 1.0), [255; 4]);
+
+    // Same through the JSON parser, in both spaces.
+    let json = r##"{"-3e38":"#000000","3e38":"#ffffff"}"##;
+    let srgb = CustomColormap::from_json_str_with_type(json, false, true).unwrap();
+    assert_eq!(srgb.lookup(0.0, 0.0, 1.0), [128, 128, 128, 255]);
+    let oklab = srgb.with_space(ColormapSpace::Oklab);
+    let mid = oklab.lookup(0.0, 0.0, 1.0);
+    assert!(mid[0] > 64 && mid[0] < 192, "oklab midpoint {mid:?}");
+}
+
+#[test]
+fn linear_ramp_returns_exact_colors_at_exact_stops() {
+    let ramp = CustomColormap::linear_from_stops(
+        vec![
+            (10.0, [255, 0, 0, 255]),
+            (-5.0, [0, 0, 255, 255]),
+            (3.5, [0, 255, 0, 128]),
+        ],
+        true,
+        ColormapSpace::Srgb,
+    )
+    .unwrap();
+    assert_eq!(ramp.lookup(-5.0, 0.0, 1.0), [0, 0, 255, 255]);
+    assert_eq!(ramp.lookup(3.5, 0.0, 1.0), [0, 255, 0, 128]);
+    assert_eq!(ramp.lookup(10.0, 0.0, 1.0), [255, 0, 0, 255]);
+    for space in [ColormapSpace::Srgb, ColormapSpace::Oklab] {
+        let ramp = ramp.clone().with_space(space);
+        assert_eq!(ramp.lookup(3.5, 0.0, 1.0), [0, 255, 0, 128], "{space}");
+    }
+}
+
+#[test]
+fn hand_built_linear_with_mismatched_oklab_cache_does_not_panic() {
+    let stops = vec![
+        (0.0, [0, 0, 255, 255]),
+        (100.0, [0, 255, 0, 255]),
+        (200.0, [255, 0, 0, 255]),
+    ];
+    let proper =
+        CustomColormap::linear_from_stops(stops.clone(), true, ColormapSpace::Oklab).unwrap();
+    for cache_len in [0usize, 1, 2, 4] {
+        let bad = CustomColormap::Linear {
+            stops: stops.clone(),
+            direct_lookup: true,
+            oklab: Some(vec![[0.5, 0.0, 0.0]; cache_len].into_boxed_slice()),
+        };
+        for v in [-1.0, 0.0, 50.0, 150.0, 199.0, 200.0, 1e9] {
+            assert_eq!(
+                bad.lookup(v, 0.0, 1.0),
+                proper.lookup(v, 0.0, 1.0),
+                "cache_len {cache_len}, v {v}"
+            );
+        }
+    }
+    // Unsorted / NaN hand-built stops must not panic either.
+    let weird = CustomColormap::Linear {
+        stops: vec![(5.0, [1; 4]), (f32::NAN, [2; 4]), (-5.0, [3; 4])],
+        direct_lookup: true,
+        oklab: None,
+    };
+    for v in [-10.0, 0.0, 10.0, f32::NAN] {
+        let _ = weird.lookup(v, 0.0, 1.0);
+    }
+}
+
+#[test]
+fn with_space_srgb_drops_oklab_cache() {
+    let json = r##"{"0":"#0000ff","255":"#ffff00"}"##;
+    let srgb = CustomColormap::from_json_str_with_type(json, false, true).unwrap();
+    let round_trip = srgb
+        .clone()
+        .with_space(ColormapSpace::Oklab)
+        .with_space(ColormapSpace::Srgb);
+    assert!(matches!(
+        round_trip,
+        CustomColormap::Linear { oklab: None, .. }
+    ));
+    assert_eq!(
+        round_trip.lookup(100.0, 0.0, 1.0),
+        srgb.lookup(100.0, 0.0, 1.0)
+    );
+}
+
+#[test]
+fn linear_from_stops_rejects_empty_and_non_finite() {
+    assert!(CustomColormap::linear_from_stops(vec![], true, ColormapSpace::Srgb).is_err());
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let err = CustomColormap::linear_from_stops(
+            vec![(0.0, [0; 4]), (bad, [0; 4])],
+            true,
+            ColormapSpace::Srgb,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), ParseColormapErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn custom_json_size_and_entry_limits_return_typed_errors() {
+    // Oversized text is rejected before parsing, by every string entry point.
+    let huge = format!(
+        r#"{{"0":[0,0,0,255]{}}}"#,
+        " ".repeat(CustomColormap::MAX_JSON_BYTES)
+    );
+    for err in [
+        CustomColormap::parse_opt(&huge, false, false).unwrap_err(),
+        CustomColormap::from_json_str(&huge, false).unwrap_err(),
+        ColormapLut::from_json_str(&huge).unwrap_err(),
+    ] {
+        assert_eq!(err.kind(), ParseColormapErrorKind::TooLarge, "{err}");
+    }
+
+    let n = CustomColormap::MAX_ENTRIES;
+    let object = |count: usize| {
+        let body: Vec<String> = (0..count)
+            .map(|i| format!(r#""{i}":[1,2,3,255]"#))
+            .collect();
+        format!("{{{}}}", body.join(","))
+    };
+    let intervals = |count: usize| {
+        let body: Vec<String> = (0..count)
+            .map(|i| format!(r#"[[{i},{}],[1,2,3,255]]"#, i + 1))
+            .collect();
+        format!("[{}]", body.join(","))
+    };
+    for linear in [false, true] {
+        assert!(CustomColormap::parse_opt(&object(n), false, linear).is_ok());
+        let err = CustomColormap::parse_opt(&object(n + 1), false, linear).unwrap_err();
+        assert_eq!(err.kind(), ParseColormapErrorKind::TooManyEntries, "{err}");
+    }
+    assert!(CustomColormap::parse_opt(&intervals(n), false, false).is_ok());
+    let err = CustomColormap::parse_opt(&intervals(n + 1), false, false).unwrap_err();
+    assert_eq!(err.kind(), ParseColormapErrorKind::TooManyEntries);
+    let err = ColormapLut::from_json_str(&object(n + 1)).unwrap_err();
+    assert_eq!(err.kind(), ParseColormapErrorKind::TooManyEntries);
+
+    // Pre-decoded JSON goes through the same entry cap.
+    let val: serde_json::Value = serde_json::from_str(&intervals(n + 1)).unwrap();
+    let err = CustomColormap::from_json_value(&val, false, false).unwrap_err();
+    assert_eq!(err.kind(), ParseColormapErrorKind::TooManyEntries);
+
+    // Ordinary malformed input is `Invalid`.
+    let err = CustomColormap::parse_opt("{", false, false).unwrap_err();
+    assert_eq!(err.kind(), ParseColormapErrorKind::Invalid);
 }

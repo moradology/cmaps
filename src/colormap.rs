@@ -1,4 +1,4 @@
-use crate::error::ParseColormapError;
+use crate::error::{ParseColormapError, ParseColormapErrorKind};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -73,33 +73,80 @@ fn truncate_key_for_error(k: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+pub(crate) fn check_json_len(json_str: &str) -> Result<(), ParseColormapError> {
+    if json_str.len() > CustomColormap::MAX_JSON_BYTES {
+        return Err(ParseColormapError::with_kind(
+            ParseColormapErrorKind::TooLarge,
+            format!(
+                "colormap JSON is {} bytes (max {})",
+                json_str.len(),
+                CustomColormap::MAX_JSON_BYTES
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_entry_count(entries: usize) -> Result<(), ParseColormapError> {
+    if entries > CustomColormap::MAX_ENTRIES {
+        return Err(ParseColormapError::with_kind(
+            ParseColormapErrorKind::TooManyEntries,
+            format!(
+                "colormap has {entries} entries (max {})",
+                CustomColormap::MAX_ENTRIES
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Custom JSON colormap supporting discrete class maps (`{"10": [r,g,b,a], ...}`),
 /// linear continuous ramps (`{"0":"#0000ff","255":"#ff0000"}`), and interval colormaps
 /// (`[[[min, max], [r,g,b,a]], ...]`).
 #[derive(Debug, Clone)]
 pub enum CustomColormap {
+    /// Exact class lookup: keys `0..=255` live in `lut`, any other integer key in `extra`.
     Discrete {
+        /// Colors for keys `0..=255`; unset keys are transparent black.
         lut: Box<ColormapLut>,
+        /// Colors for integer keys outside `0..=255`.
         extra: HashMap<i64, [u8; 4]>,
         /// When true (no explicit rescale was supplied), look up raw integer values directly
         /// instead of rescaling by the dtype range (preserves classified `Uint16`/`Int16`/`Float32` rasters).
         direct_lookup: bool,
     },
+    /// Continuous ramp interpolated between sorted stops.
+    ///
+    /// Prefer [`CustomColormap::linear_from_stops`] or the JSON parsers, which keep `stops`
+    /// sorted and the `oklab` cache consistent. A hand-built value with a mismatched cache does
+    /// not panic: lookups convert the two enclosing stops on the fly instead.
     Linear {
         /// Sorted `(stop_value, [r, g, b, a])` control points.
         stops: Vec<(f32, [u8; 4])>,
+        /// Look up raw pixel values instead of rescaling them into `0..=255`.
         direct_lookup: bool,
         /// Each stop's OKLab coordinates (same order as `stops`), converted once by
         /// [`CustomColormap::with_space`] for [`ColormapSpace::Oklab`]; `None` lerps in sRGB.
         oklab: Option<Box<[[f32; 3]]>>,
     },
+    /// Half-open `[min, max)` intervals; when several match, the last one wins.
     Intervals {
+        /// `(min, max, color)` entries in JSON order.
         intervals: Vec<(f32, f32, [u8; 4])>,
+        /// Look up raw pixel values instead of rescaling them into `0..=255`.
         direct_lookup: bool,
     },
 }
 
 impl CustomColormap {
+    /// Largest custom colormap JSON text accepted by the string parsers (1 MiB).
+    pub const MAX_JSON_BYTES: usize = 1 << 20;
+
+    /// Largest number of entries (classes, stops, or intervals) accepted from JSON.
+    ///
+    /// Interval lookup scans every interval per pixel, so this bounds per-pixel cost.
+    pub const MAX_ENTRIES: usize = 4096;
+
     /// Build a direct-lookup discrete colormap from an embedded TIFF Tag 320 RGBA palette.
     pub fn from_rgba_palette(entries: &[[u8; 4]]) -> Self {
         let mut rgba_u32 = [0u32; 256];
@@ -147,23 +194,70 @@ impl CustomColormap {
     /// Empty JSON objects (`{}`) and arrays (`[]`) return `Ok(None)`, matching TiTiler /
     /// `rio-tiler` where an empty colormap means "no colormap". Malformed JSON or invalid
     /// keys/colors/bounds return `Err`.
+    ///
+    /// Input longer than [`Self::MAX_JSON_BYTES`] is rejected with
+    /// [`ParseColormapErrorKind::TooLarge`] before any parsing, and colormaps with more than
+    /// [`Self::MAX_ENTRIES`] entries with [`ParseColormapErrorKind::TooManyEntries`].
     pub fn parse_opt(
         json_str: &str,
         rescale_explicit: bool,
         linear: bool,
     ) -> Result<Option<Self>, ParseColormapError> {
+        check_json_len(json_str)?;
         let val: serde_json::Value = serde_json::from_str(json_str)
             .map_err(|e| ParseColormapError::new(format!("invalid colormap JSON: {e}")))?;
         Self::from_json_value(&val, rescale_explicit, linear)
     }
 
     /// Build a custom colormap from decoded JSON, treating empty maps as absent.
+    ///
+    /// Colormaps with more than [`Self::MAX_ENTRIES`] entries are rejected with
+    /// [`ParseColormapErrorKind::TooManyEntries`].
     pub fn from_json_value(
         val: &serde_json::Value,
         rescale_explicit: bool,
         linear: bool,
     ) -> Result<Option<Self>, ParseColormapError> {
+        let entries = match val {
+            serde_json::Value::Object(obj) => obj.len(),
+            serde_json::Value::Array(arr) => arr.len(),
+            _ => 0,
+        };
+        check_entry_count(entries)?;
         Self::from_json_value_inner(val, rescale_explicit, linear).map_err(ParseColormapError::new)
+    }
+
+    /// Build a linear ramp from `(stop_value, [r, g, b, a])` control points, interpolated in
+    /// `space`.
+    ///
+    /// Stops are sorted and de-duplicated (first wins), and the OKLab cache is built here, so
+    /// the result is always internally consistent. Prefer this over constructing
+    /// [`CustomColormap::Linear`] by hand. Returns an error for an empty stop list, more than
+    /// [`Self::MAX_ENTRIES`] stops, or a non-finite stop value.
+    pub fn linear_from_stops(
+        mut stops: Vec<(f32, [u8; 4])>,
+        direct_lookup: bool,
+        space: ColormapSpace,
+    ) -> Result<Self, ParseColormapError> {
+        if stops.is_empty() {
+            return Err(ParseColormapError::new(
+                "linear colormap must contain at least one stop",
+            ));
+        }
+        check_entry_count(stops.len())?;
+        if let Some(&(bad, _)) = stops.iter().find(|(k, _)| !k.is_finite()) {
+            return Err(ParseColormapError::new(format!(
+                "invalid linear colormap stop {bad}: expected a finite number"
+            )));
+        }
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        stops.dedup_by(|a, b| a.0 == b.0);
+        Ok(Self::Linear {
+            stops,
+            direct_lookup,
+            oklab: None,
+        }
+        .with_space(space))
     }
 
     fn from_json_value_inner(
@@ -284,22 +378,25 @@ impl CustomColormap {
     }
 
     /// Interpolate a linear ramp in `space`. For [`ColormapSpace::Oklab`] each stop is converted
-    /// to OKLab once here, so rendering only lerps between the two enclosing stops per pixel.
+    /// to OKLab once here, so rendering only lerps between the two enclosing stops per pixel;
+    /// [`ColormapSpace::Srgb`] drops any OKLab cache. Non-linear colormaps are returned unchanged.
     pub fn with_space(self, space: ColormapSpace) -> Self {
         match self {
             Self::Linear {
                 stops,
                 direct_lookup,
                 ..
-            } if space == ColormapSpace::Oklab && stops.len() >= 2 => {
-                let lab = stops
-                    .iter()
-                    .map(|&(_, [r, g, b, _])| crate::oklab::srgb_to_oklab([r, g, b]))
-                    .collect();
+            } => {
+                let oklab = (space == ColormapSpace::Oklab && stops.len() >= 2).then(|| {
+                    stops
+                        .iter()
+                        .map(|&(_, [r, g, b, _])| crate::oklab::srgb_to_oklab([r, g, b]))
+                        .collect()
+                });
                 Self::Linear {
                     stops,
                     direct_lookup,
-                    oklab: Some(lab),
+                    oklab,
                 }
             }
             other => other,
@@ -361,30 +458,41 @@ impl CustomColormap {
                 }
             }
             Self::Linear { stops, oklab, .. } => {
-                let x = x as f32;
+                // Interpolate in f64: differences of finite f32 stops (e.g. -3e38..3e38)
+                // overflow f32 to infinity, which would collapse the weight to 0.
                 if stops.is_empty() {
                     return [0, 0, 0, 0];
                 }
-                if x <= stops[0].0 {
+                if x <= f64::from(stops[0].0) {
                     return stops[0].1;
                 }
                 let last = stops.len() - 1;
-                if x >= stops[last].0 {
+                if x >= f64::from(stops[last].0) {
                     return stops[last].1;
                 }
-                let hi_idx = stops.partition_point(|&(k, _)| k < x);
+                let hi_idx = stops.partition_point(|&(k, _)| f64::from(k) < x);
                 if hi_idx == 0 {
                     return stops[0].1;
                 }
                 let (k0, c0) = stops[hi_idx - 1];
                 let (k1, c1) = stops[hi_idx];
+                let (k0, k1) = (f64::from(k0), f64::from(k1));
                 let span = k1 - k0;
-                if span <= 0.0 {
+                // Also catches NaN stops in hand-built (unsorted) ramps.
+                if span.is_nan() || span <= 0.0 {
                     return c1;
                 }
-                let t = ((x - k0) / span).clamp(0.0, 1.0);
+                let t = ((x - k0) / span).clamp(0.0, 1.0) as f32;
                 if let Some(lab) = oklab {
-                    let (p, q) = (lab[hi_idx - 1], lab[hi_idx]);
+                    // A hand-built `Linear` may carry a cache that does not match `stops`;
+                    // fall back to converting the two enclosing stops instead of indexing it.
+                    let (p, q) = match (lab.get(hi_idx - 1), lab.get(hi_idx)) {
+                        (Some(&p), Some(&q)) if lab.len() == stops.len() => (p, q),
+                        _ => (
+                            crate::oklab::srgb_to_oklab([c0[0], c0[1], c0[2]]),
+                            crate::oklab::srgb_to_oklab([c1[0], c1[1], c1[2]]),
+                        ),
+                    };
                     let [r, g, b] = crate::oklab::oklab_to_srgb(std::array::from_fn(|k| {
                         p[k] + t * (q[k] - p[k])
                     }));

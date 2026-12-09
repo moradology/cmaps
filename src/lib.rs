@@ -34,4 +34,4 @@ pub use colormap_catalog::{
     COLORMAP_CATALOG_NAMES, catalog_lut, lookup_catalog_index, lookup_catalog_index_const,
     nodata_index, try_catalog_lut,
 };
-pub use error::{ColorFormulaError, ParseColormapError};
+pub use error::{ColorFormulaError, ParseColormapError, ParseColormapErrorKind};
