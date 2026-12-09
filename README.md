@@ -1,53 +1,38 @@
-# cmaps
+# `cmaps`
 
-211 built-in colormaps, zero-allocation 256-entry lookup tables, and
-[`rio-color`](https://github.com/mapbox/rio-color)-style color formulas — in pure, safe Rust
-(`#![forbid(unsafe_code)]`) with a single small dependency (`serde_json`, for custom JSON colormaps).
+**211 `rio-tiler` / matplotlib colormaps as precomputed 256-entry RGBA lookup tables, plus `rio-color` formulas and OKLab blending.** Pure Rust, `#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 
-* **Catalog** — 211 named maps (matplotlib, cmocean, ColorBrewer, rio-tiler extras; each with an
-  `_r` reversed twin where applicable), resolved to a static `ColormapLut`.
-* **Zero-alloc LUT** — each map is a 64-byte-aligned `[u32; 256]` RGBA + `[[u8; 3]; 256]` RGB table,
-  decoded once on first use; lookups never allocate.
-* **Custom colormaps** — TiTiler-style JSON: discrete classes, linear ramps (sRGB or OKLab), intervals.
-* **Color formulas** — `Gamma`, `Sigmoidal`, `Saturation` (rio-color compatible, LCH saturation),
-  fused into three 256-byte LUTs.
+Not yet published to crates.io.
 
-## Quickstart
+## What it does
+
+- **211 named colormaps (`ColormapName`)**: parsed by name (matching `rio-tiler` / TiTiler names, including `_r` reversed variants and aliases `grey`, `grayscale`, `ndvi`) into a static 64-byte-aligned `ColormapLut` (`[u32; 256]` RGBA and `[[u8; 3]; 256]` RGB). Lookups do not allocate.
+- **Custom colormaps (`CustomColormap`)**: parses TiTiler-style JSON discrete, linear, and interval colormaps with sRGB or OKLab interpolation.
+- **Color formulas (`ColorFormula`)**: parses and applies `rio-color` strings (`Gamma`, `Sigmoidal`, `Saturation`), fused into three 256-byte LUTs.
+- **OKLab (`oklab`)**: `srgb_to_oklab`, `oklab_to_srgb`, and `lerp_oklab_rgba`.
+
+## Example
 
 ```rust
 use cmaps::{ColorFormula, ColormapName};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Look up a colormap and a color for byte value 200.
     let lut = "viridis".parse::<ColormapName>()?.lut();
     let [r, g, b] = lut.rgb[200];
-    println!("viridis[200] = #{r:02x}{g:02x}{b:02x}");
 
-    // Apply a rio-color formula to that pixel.
     let formula = ColorFormula::parse("Gamma RGB 1.5 Sigmoidal RGB 10 0.35 Saturation 1.2")?;
     let (r, g, b) = formula.apply_rgb(r, g, b);
-    println!("graded      = #{r:02x}{g:02x}{b:02x}");
+    println!("#{r:02x}{g:02x}{b:02x}");
     Ok(())
 }
 ```
 
-## API overview
+## Trade-offs & provenance
 
-| Item | Purpose |
-|------|---------|
-| `ColormapName`, `COLORMAP_CATALOG_NAMES` | Parse/list the 211 names (+ aliases `grey`, `grayscale`, `ndvi`) |
-| `ColormapLut` | 256-entry RGBA/RGB table; `nodata_plte()` for indexed-PNG palettes |
-| `CustomColormap`, `ColormapSpace` | JSON colormaps with sRGB/OKLab interpolation |
-| `ColorFormula` | `parse`, `apply_rgb`, `apply_buffer_in_place` |
-| `oklab` | OKLab ↔ sRGB helpers |
-| `ParseColormapError`, `ColorFormulaError` | Error types |
-
-## WASM
-
-No threads, I/O, or platform APIs: `cargo check --target wasm32-unknown-unknown` is part of CI.
-The catalog adds ~211 KiB of static data to the binary.
+- **Binary size:** the embedded table (`colormaps_all.bin`) adds ~216 KiB of static data to your binary in exchange for zero runtime decompression (no `flate2` dependency).
+- **`serde_json` dependency:** required today for `CustomColormap` JSON parsing.
+- **License review pending:** the code is MIT, but the palette values derive from upstream projects (`matplotlib`, `cmocean`, ColorBrewer, `rio-tiler`). See [PROVENANCE.md](PROVENANCE.md)—several palettes still need upstream attribution verification before any public crates.io release.
 
 ## License
 
-Code: MIT. Palette data derives from several upstream projects — see
-[`PROVENANCE.md`](PROVENANCE.md) before redistributing.
+[MIT](LICENSE) (code); see [PROVENANCE.md](PROVENANCE.md) for palette data.
