@@ -125,14 +125,15 @@ pub enum CustomColormap {
     /// Continuous ramp interpolated between sorted stops.
     ///
     /// Prefer [`CustomColormap::linear_from_stops`] or the JSON parsers, which keep `stops`
-    /// sorted and the `oklab` cache consistent. A hand-built value with a mismatched cache does
-    /// not panic: lookups convert the two enclosing stops on the fly instead.
+    /// sorted and the `oklab` cache consistent. The `oklab` field only selects OKLab
+    /// interpolation; lookups always convert the two enclosing stops from `stops`, so a stale
+    /// or mismatched cache can never change the result.
     Linear {
         /// Sorted `(stop_value, [r, g, b, a])` control points.
         stops: Vec<(f32, [u8; 4])>,
         /// Look up raw pixel values instead of rescaling them into `0..=255`.
         direct_lookup: bool,
-        /// Each stop's OKLab coordinates (same order as `stops`), converted once by
+        /// Each stop's OKLab coordinates (same order as `stops`), built by
         /// [`CustomColormap::with_space`] for [`ColormapSpace::Oklab`]; `None` lerps in sRGB.
         oklab: Option<Box<[[f32; 3]]>>,
     },
@@ -495,16 +496,15 @@ impl CustomColormap {
                     return c1;
                 }
                 let t = ((x - k0) / span).clamp(0.0, 1.0) as f32;
-                if let Some(lab) = oklab {
-                    // A hand-built `Linear` may carry a cache that does not match `stops`;
-                    // fall back to converting the two enclosing stops instead of indexing it.
-                    let (p, q) = match (lab.get(hi_idx - 1), lab.get(hi_idx)) {
-                        (Some(&p), Some(&q)) if lab.len() == stops.len() => (p, q),
-                        _ => (
-                            crate::oklab::srgb_to_oklab([c0[0], c0[1], c0[2]]),
-                            crate::oklab::srgb_to_oklab([c1[0], c1[1], c1[2]]),
-                        ),
-                    };
+                if oklab.is_some() {
+                    // Always derive the endpoints from `stops`: the public `oklab` field can be
+                    // edited independently, and a stale cache of the right length would
+                    // otherwise silently yield colours that disagree with the stops.
+                    // (`srgb_to_oklab` is a LUT plus a cheap cube root.)
+                    let (p, q) = (
+                        crate::oklab::srgb_to_oklab([c0[0], c0[1], c0[2]]),
+                        crate::oklab::srgb_to_oklab([c1[0], c1[1], c1[2]]),
+                    );
                     let [r, g, b] = crate::oklab::oklab_to_srgb(std::array::from_fn(|k| {
                         p[k] + t * (q[k] - p[k])
                     }));

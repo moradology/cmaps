@@ -391,3 +391,37 @@ fn custom_json_size_and_entry_limits_return_typed_errors() {
     let err = CustomColormap::parse_opt("{", false, false).unwrap_err();
     assert_eq!(err.kind(), ParseColormapErrorKind::Invalid);
 }
+
+#[test]
+fn stale_full_length_oklab_cache_is_ignored() {
+    let proper = CustomColormap::linear_from_stops(
+        vec![(0.0, [0, 0, 0, 255]), (255.0, [0, 0, 0, 255])],
+        true,
+        ColormapSpace::Oklab,
+    )
+    .unwrap();
+    // Cache built for black->white, then the white stop edited to black.
+    let CustomColormap::Linear { stops, oklab, .. } = CustomColormap::linear_from_stops(
+        vec![(0.0, [0, 0, 0, 255]), (255.0, [255, 255, 255, 255])],
+        true,
+        ColormapSpace::Oklab,
+    )
+    .unwrap() else {
+        unreachable!()
+    };
+    let mut stops = stops;
+    stops[1].1 = [0, 0, 0, 255];
+    let stale = CustomColormap::Linear {
+        stops,
+        direct_lookup: true,
+        oklab,
+    };
+    for v in [0.0, 64.0, 127.5, 200.0, 255.0] {
+        assert_eq!(
+            stale.lookup(v, 0.0, 1.0),
+            proper.lookup(v, 0.0, 1.0),
+            "v {v}"
+        );
+        assert_eq!(stale.lookup(v, 0.0, 1.0), [0, 0, 0, 255], "v {v}");
+    }
+}
