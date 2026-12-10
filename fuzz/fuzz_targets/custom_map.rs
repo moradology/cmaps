@@ -1,14 +1,17 @@
-//! Fuzz `CustomColormap`: JSON parsing under the size caps, extreme / exact / duplicate /
-//! unsorted / non-finite stops, overlapping intervals, and sRGB vs OKLab interpolation.
+//! Fuzz `CustomColormap`: JSON parsing under the size caps, the code constructors with
+//! extreme / exact / duplicate / unsorted / non-finite keys, overlapping intervals, and sRGB
+//! vs OKLab interpolation.
 //!
-//! Invariants: no panic; linear weights stay in `[0, 1]` (every output channel lies between the
-//! enclosing stops' channels); monotone ramps give monotone output; and a black-to-white ramp
-//! agrees with an f64 reference weight to within one byte.
+//! Invariants: no panic; every constructed map satisfies its documented invariants (seen
+//! through `view()`); string and pre-decoded JSON agree; linear weights stay in `[0, 1]`
+//! (every output channel lies between the enclosing stops' channels); monotone ramps give
+//! monotone output; a black-to-white ramp agrees with an f64 reference weight to within one
+//! byte; discrete and interval lookups match a brute-force reference.
 
 #![no_main]
 
 use arbitrary::Arbitrary;
-use cmaps::{ColormapSpace, CustomColormap, ParseColormapErrorKind};
+use cmaps::{ColormapErrorKind, ColormapSpace, ColormapView, CustomColormap, JsonKind, Rescale};
 use libfuzzer_sys::fuzz_target;
 
 #[derive(Debug, Arbitrary)]
@@ -26,10 +29,11 @@ impl From<&Space> for ColormapSpace {
     }
 }
 
-/// A stop key: arbitrary bits plus the edge cases worth hitting often.
+/// A key: arbitrary bits plus the edge cases worth hitting often.
 #[derive(Debug, Arbitrary)]
 enum Key {
-    Raw(f32),
+    Raw(f64),
+    F32(f32),
     Max,
     NegMax,
     Extreme,
@@ -39,15 +43,16 @@ enum Key {
 }
 
 impl Key {
-    fn value(&self) -> f32 {
+    fn value(&self) -> f64 {
         match *self {
             Key::Raw(v) => v,
-            Key::Max => f32::MAX,
-            Key::NegMax => -f32::MAX,
+            Key::F32(v) => f64::from(v),
+            Key::Max => f64::MAX,
+            Key::NegMax => -f64::MAX,
             Key::Extreme => 3e38,
             Key::NegExtreme => -3e38,
-            Key::Small(v) => f32::from(v),
-            Key::NonFinite(k) => [f32::NAN, f32::INFINITY, f32::NEG_INFINITY][usize::from(k % 3)],
+            Key::Small(v) => f64::from(v),
+            Key::NonFinite(k) => [f64::NAN, f64::INFINITY, f64::NEG_INFINITY][usize::from(k % 3)],
         }
     }
 }
@@ -61,14 +66,12 @@ enum Probe {
 
 #[derive(Debug, Arbitrary)]
 enum Input {
-    /// Raw JSON text through every parser entry point.
+    /// Raw JSON text through both parser entry points.
     Json {
         text: String,
-        rescale_explicit: bool,
-        linear: bool,
-        space: Space,
-        probes: Vec<f32>,
-        range: (f32, f32),
+        linear: Option<Space>,
+        probes: Vec<f64>,
+        range: (f64, f64),
     },
     /// Structured linear ramp through the validated constructor.
     Ramp {
@@ -76,11 +79,10 @@ enum Input {
         space: Space,
         probes: Vec<Probe>,
     },
-    /// Hand-built `Linear` with an arbitrary (possibly mismatched) OKLab cache.
-    HandBuilt {
-        stops: Vec<(Key, [u8; 4])>,
-        cache: Option<Vec<[f32; 3]>>,
-        probes: Vec<f32>,
+    /// Discrete classes, including repeated keys and keys outside `0..=255`.
+    Discrete {
+        entries: Vec<(i64, [u8; 4])>,
+        probes: Vec<Key>,
     },
     /// Black-to-white ramp for monotonicity and f64-reference checks.
     Gray { lo: Key, hi: Key, probes: Vec<Key> },
@@ -97,156 +99,125 @@ fn run(input: Input) {
     match input {
         Input::Json {
             text,
-            rescale_explicit,
             linear,
-            space,
             probes,
             range,
-        } => fuzz_json(&text, rescale_explicit, linear, &space, &probes, range),
+        } => fuzz_json(&text, linear.as_ref(), &probes, range),
         Input::Ramp {
             stops,
             space,
             probes,
         } => fuzz_ramp(&stops, &space, &probes),
-        Input::HandBuilt {
-            stops,
-            cache,
-            probes,
-        } => {
-            let cmap = CustomColormap::Linear {
-                stops: stops.iter().map(|(k, c)| (k.value(), *c)).collect(),
-                direct_lookup: true,
-                oklab: cache.map(Vec::into_boxed_slice),
-            };
-            for &v in &probes {
-                let _ = cmap.lookup(v, 0.0, 1.0);
-                let _ = cmap.lookup_range(v, -1.0, 1.0);
-            }
-        }
+        Input::Discrete { entries, probes } => fuzz_discrete(&entries, &probes),
         Input::Gray { lo, hi, probes } => fuzz_gray(lo.value(), hi.value(), &probes),
-        Input::Intervals { intervals, probes } => {
-            let cmap = CustomColormap::Intervals {
-                intervals: intervals
-                    .iter()
-                    .map(|(lo, hi, c)| (lo.value(), hi.value(), *c))
-                    .collect(),
-                direct_lookup: true,
-            };
-            for p in &probes {
-                let v = p.value();
-                let got = cmap.lookup(v, 0.0, 1.0);
-                // Last matching half-open interval wins; no match is transparent.
-                let want = intervals
-                    .iter()
-                    .rev()
-                    .map(|(lo, hi, c)| (lo.value(), hi.value(), *c))
-                    .find(|&(lo, hi, _)| {
-                        f64::from(v) >= f64::from(lo) && f64::from(v) < f64::from(hi)
-                    })
-                    .map_or([0; 4], |(_, _, c)| c);
-                assert_eq!(got, want, "interval lookup at {v}");
-            }
-        }
+        Input::Intervals { intervals, probes } => fuzz_intervals(&intervals, &probes),
     }
 }
 
-fn fuzz_json(
-    text: &str,
-    rescale_explicit: bool,
-    linear: bool,
-    space: &Space,
-    probes: &[f32],
-    (min, max): (f32, f32),
-) {
-    let parsed = CustomColormap::parse_opt(text, rescale_explicit, linear);
-    // Every string entry point agrees on the size cap.
-    if text.len() > CustomColormap::MAX_JSON_BYTES {
-        let err = parsed.expect_err("oversized JSON must be rejected");
-        assert_eq!(err.kind(), ParseColormapErrorKind::TooLarge);
-        return;
-    }
-    let _ = cmaps::ColormapLut::from_json_str(text);
-    // The pre-decoded path must agree with the string path.
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
-        let via_value = CustomColormap::from_json_value(&val, rescale_explicit, linear);
-        assert_eq!(via_value.is_ok(), parsed.is_ok());
-    }
-    let Ok(Some(cmap)) = parsed else { return };
-    match &cmap {
-        CustomColormap::Discrete { extra, .. } => {
-            assert!(extra.len() <= CustomColormap::MAX_ENTRIES)
+/// The documented invariants of every constructed map.
+fn check_invariants(cmap: &CustomColormap) {
+    match cmap.view() {
+        ColormapView::Discrete { sparse, .. } => {
+            assert!(sparse.len() <= CustomColormap::MAX_ENTRIES);
+            assert!(
+                sparse.keys().all(|k| !(0..=255).contains(k)),
+                "byte keys are dense"
+            );
+            assert_eq!(cmap.as_byte_lut().is_some(), sparse.is_empty());
         }
-        CustomColormap::Linear { stops, .. } => {
+        ColormapView::Linear { stops, .. } => {
             assert!(!stops.is_empty() && stops.len() <= CustomColormap::MAX_ENTRIES);
             assert!(stops.iter().all(|(k, _)| k.is_finite()));
             assert!(
                 stops.windows(2).all(|w| w[0].0 < w[1].0),
                 "stops sorted and unique"
             );
+            assert!(cmap.as_byte_lut().is_none());
         }
-        CustomColormap::Intervals { intervals, .. } => {
-            assert!(intervals.len() <= CustomColormap::MAX_ENTRIES)
+        ColormapView::Intervals(spans) => {
+            assert!(!spans.is_empty() && spans.len() <= CustomColormap::MAX_ENTRIES);
+            assert!(spans.iter().all(|(lo, hi, _)| !lo.is_nan() && !hi.is_nan()));
+            assert!(cmap.as_byte_lut().is_none());
         }
+        _ => unreachable!("no other kinds yet"),
     }
-    let cmap = cmap.with_space(space.into());
-    let inv = if max != min { 255.0 / (max - min) } else { 0.0 };
+}
+
+fn fuzz_json(text: &str, linear: Option<&Space>, probes: &[f64], (min, max): (f64, f64)) {
+    let kind = linear.map_or(JsonKind::Auto, |s| JsonKind::Linear(s.into()));
+    let parsed = CustomColormap::from_json(text, kind);
+    if text.len() > CustomColormap::MAX_JSON_BYTES {
+        let err = parsed.expect_err("oversized JSON must be rejected");
+        assert_eq!(err.kind(), ColormapErrorKind::TooLarge);
+        return;
+    }
+    // The pre-decoded path must agree with the string path exactly.
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(val) => assert_eq!(CustomColormap::from_json_value(&val, kind), parsed),
+        Err(_) => assert_eq!(
+            parsed.as_ref().map_err(|e| e.kind()),
+            Err(ColormapErrorKind::InvalidJson)
+        ),
+    }
+    let Ok(cmap) = parsed else { return };
+    check_invariants(&cmap);
+    let rescale = Rescale::new(min, max);
     for &v in probes.iter().take(64) {
-        let _ = cmap.lookup(v, min, inv);
-        let _ = cmap.lookup_range(v, min, max);
-        if let CustomColormap::Linear { stops, oklab, .. } = &cmap
-            && cmap.uses_direct_lookup()
-        {
-            check_bracketed(
-                stops,
-                f64::from(v),
-                cmap.lookup(v, 0.0, 1.0),
-                oklab.is_none(),
-            );
+        let _ = cmap.color_at(rescale.to_byte(v));
+        let _ = cmap.color_at(f64::from(rescale.to_index(v)));
+        let byte = rescale.to_byte(v);
+        assert!(byte.is_nan() || (0.0..=255.0).contains(&byte));
+        if let ColormapView::Linear { stops, space } = cmap.view() {
+            check_bracketed(stops, v, cmap.color_at(v), space == ColormapSpace::Srgb);
         }
     }
 }
 
 fn fuzz_ramp(stops: &[(Key, [u8; 4])], space: &Space, probes: &[Probe]) {
-    let raw: Vec<(f32, [u8; 4])> = stops.iter().map(|(k, c)| (k.value(), *c)).collect();
-    let Ok(cmap) = CustomColormap::linear_from_stops(raw.clone(), true, space.into()) else {
-        // The entry cap applies to the input count (before de-duplication).
-        assert!(
-            raw.is_empty()
-                || raw.len() > CustomColormap::MAX_ENTRIES
-                || raw.iter().any(|(k, _)| !k.is_finite())
-        );
-        return;
+    let raw: Vec<(f64, [u8; 4])> = stops.iter().map(|(k, c)| (k.value(), *c)).collect();
+    let cmap = match CustomColormap::linear(raw.iter().copied(), space.into()) {
+        Ok(cmap) => cmap,
+        Err(err) => {
+            // The entry cap applies to the input count (before de-duplication).
+            let want = if raw.is_empty() {
+                ColormapErrorKind::Empty
+            } else if raw.len() > CustomColormap::MAX_ENTRIES {
+                ColormapErrorKind::TooManyEntries
+            } else {
+                assert!(raw.iter().any(|(k, _)| !k.is_finite()));
+                ColormapErrorKind::InvalidEntry
+            };
+            assert_eq!(err.kind(), want);
+            return;
+        }
     };
-    let CustomColormap::Linear { stops: sorted, .. } = &cmap else {
-        unreachable!("linear_from_stops builds a Linear ramp")
+    check_invariants(&cmap);
+    let ColormapView::Linear { stops: sorted, .. } = cmap.view() else {
+        unreachable!("linear() builds a linear ramp")
     };
     for p in probes.iter().take(64) {
         let v = match p {
             Probe::AtStop(n) => {
                 // Exact stops return that stop's color verbatim in both spaces.
                 let (k, c) = sorted[usize::from(*n) % sorted.len()];
-                assert_eq!(cmap.lookup(k, 0.0, 1.0), c, "exact stop {k}");
+                assert_eq!(cmap.color_at(k), c, "exact stop {k}");
                 k
             }
             Probe::Value(k) => k.value(),
         };
         let srgb = matches!(space, Space::Srgb);
-        check_bracketed(sorted, f64::from(v), cmap.lookup(v, 0.0, 1.0), srgb);
+        check_bracketed(sorted, v, cmap.color_at(v), srgb);
     }
 }
 
 /// The interpolation weight lies in `[0, 1]`: strictly inside the ramp, each output channel is
 /// between the enclosing stops' channels. OKLab gamut mapping may leave that box for R/G/B, so
 /// only alpha (always lerped linearly) is checked there.
-fn check_bracketed(stops: &[(f32, [u8; 4])], x: f64, got: [u8; 4], srgb: bool) {
-    if stops.len() < 2
-        || x.is_nan()
-        || x <= f64::from(stops[0].0)
-        || x >= f64::from(stops[stops.len() - 1].0)
-    {
+fn check_bracketed(stops: &[(f64, [u8; 4])], x: f64, got: [u8; 4], srgb: bool) {
+    if stops.len() < 2 || x.is_nan() || x <= stops[0].0 || x >= stops[stops.len() - 1].0 {
         return;
     }
-    let hi = stops.partition_point(|&(k, _)| f64::from(k) < x);
+    let hi = stops.partition_point(|&(k, _)| k < x);
     let (c0, c1) = (stops[hi - 1].1, stops[hi].1);
     let channels = if srgb { 0..4 } else { 3..4 };
     for ch in channels {
@@ -258,38 +229,84 @@ fn check_bracketed(stops: &[(f32, [u8; 4])], x: f64, got: [u8; 4], srgb: bool) {
     }
 }
 
-fn fuzz_gray(lo: f32, hi: f32, probes: &[Key]) {
+fn fuzz_discrete(entries: &[(i64, [u8; 4])], probes: &[Key]) {
+    let Ok(cmap) = CustomColormap::discrete(entries.iter().copied()) else {
+        assert!(entries.is_empty() || entries.len() > CustomColormap::MAX_ENTRIES);
+        return;
+    };
+    check_invariants(&cmap);
+    let reference = |v: f64| -> [u8; 4] {
+        const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+        if !(-LIMIT..LIMIT).contains(&v) || v.fract() != 0.0 {
+            return [0; 4];
+        }
+        entries
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == v as i64)
+            .map_or([0; 4], |(_, c)| *c)
+    };
+    let keys = entries.iter().map(|(k, _)| *k as f64).take(64);
+    for v in keys.chain(probes.iter().take(64).map(Key::value)) {
+        assert_eq!(cmap.color_at(v), reference(v), "discrete lookup at {v}");
+    }
+}
+
+fn fuzz_intervals(intervals: &[(Key, Key, [u8; 4])], probes: &[Key]) {
+    let spans: Vec<(f64, f64, [u8; 4])> = intervals
+        .iter()
+        .map(|(lo, hi, c)| (lo.value(), hi.value(), *c))
+        .collect();
+    let Ok(cmap) = CustomColormap::intervals(spans.iter().copied()) else {
+        assert!(
+            spans.is_empty()
+                || spans.len() > CustomColormap::MAX_ENTRIES
+                || spans.iter().any(|(lo, hi, _)| lo.is_nan() || hi.is_nan())
+        );
+        return;
+    };
+    check_invariants(&cmap);
+    for p in probes.iter().take(64) {
+        let v = p.value();
+        // Last matching half-open interval wins; no match is transparent.
+        let want = spans
+            .iter()
+            .rev()
+            .find(|&&(lo, hi, _)| v >= lo && v < hi)
+            .map_or([0; 4], |&(_, _, c)| c);
+        assert_eq!(cmap.color_at(v), want, "interval lookup at {v}");
+    }
+}
+
+fn fuzz_gray(lo: f64, hi: f64, probes: &[Key]) {
     let black = [0, 0, 0, 255];
     let white = [255, 255, 255, 255];
-    let Ok(cmap) = CustomColormap::linear_from_stops(
-        vec![(lo, black), (hi, white)],
-        true,
-        ColormapSpace::Srgb,
-    ) else {
+    let Ok(cmap) = CustomColormap::linear([(lo, black), (hi, white)], ColormapSpace::Srgb) else {
         return;
     };
     // Sort out what the ramp actually is after validation (lo/hi may be swapped or equal).
-    let CustomColormap::Linear { stops, .. } = &cmap else {
+    let ColormapView::Linear { stops, .. } = cmap.view() else {
         unreachable!()
     };
-    let mut xs: Vec<f32> = probes
+    let mut xs: Vec<f64> = probes
         .iter()
         .map(Key::value)
         .filter(|v| !v.is_nan())
         .take(64)
         .collect();
-    xs.sort_by(f32::total_cmp);
+    xs.sort_by(f64::total_cmp);
     let mut prev: Option<u8> = None;
     let increasing = stops.len() == 2 && stops[0].1 == black;
     for &x in &xs {
-        let got = cmap.lookup(x, 0.0, 1.0);
+        let got = cmap.color_at(x);
         assert!(
             got[0] == got[1] && got[1] == got[2] && got[3] == 255,
             "gray ramp gave {got:?}"
         );
         if stops.len() == 2 {
-            let (k0, k1) = (f64::from(stops[0].0), f64::from(stops[1].0));
-            let w = ((f64::from(x) - k0) / (k1 - k0)).clamp(0.0, 1.0);
+            let (k0, k1) = (stops[0].0, stops[1].0);
+            // Halved: the span of two finite f64 stops can overflow.
+            let w = ((x / 2.0 - k0 / 2.0) / (k1 / 2.0 - k0 / 2.0)).clamp(0.0, 1.0);
             let w = if increasing { w } else { 1.0 - w };
             let want = (w * 255.0).round();
             assert!(

@@ -1,13 +1,14 @@
-//! Fuzz `ColorFormula::apply_buffer_in_place` against per-pixel `ColorFormula::apply_rgb`.
+//! Fuzz `ColorFormula::apply_rgb` / `apply_rgba` against per-pixel `ColorFormula::apply`.
 //!
-//! For arbitrary formulas, buffers, and strides (including lengths that are not a multiple of
-//! the stride), the buffer path must equal `apply_rgb` element-wise on every complete pixel,
-//! skip `stride == 4` pixels with alpha `0`, and leave every other byte untouched.
+//! For arbitrary formulas and buffers (including lengths that are not a whole number of
+//! pixels), the slice paths must equal `apply` on every complete pixel, leave alpha alone,
+//! skip alpha-`0` pixels exactly when asked to, and leave the trailing partial pixel to the
+//! caller. A formula's single-pass form, when it has one, must agree with `apply`.
 
 #![no_main]
 
 use arbitrary::Arbitrary;
-use cmaps::ColorFormula;
+use cmaps::{ColorFormula, Transparent};
 use libfuzzer_sys::fuzz_target;
 
 #[derive(Debug, Arbitrary)]
@@ -33,9 +34,15 @@ enum Formula {
 }
 
 #[derive(Debug, Arbitrary)]
+enum Layout {
+    Rgb,
+    Rgba(bool),
+}
+
+#[derive(Debug, Arbitrary)]
 struct Input {
     formula: Formula,
-    stride: u8,
+    layout: Layout,
     buf: Vec<u8>,
 }
 
@@ -67,20 +74,43 @@ fuzz_target!(|input: Input| {
     let Ok(formula) = ColorFormula::parse(&text) else {
         return;
     };
-    // Strides 0..=8 cover the no-op, RGB, RGBA, and padded cases.
-    let stride = usize::from(input.stride % 9);
-    let mut got = input.buf.clone();
-    formula.apply_buffer_in_place(&mut got, stride);
 
-    let mut want = input.buf;
-    if stride >= 3 {
-        for px in want.chunks_exact_mut(stride) {
-            if stride == 4 && px[3] == 0 {
-                continue;
-            }
-            let (r, g, b) = formula.apply_rgb(px[0], px[1], px[2]);
-            px[..3].copy_from_slice(&[r, g, b]);
+    // A LUT-only single pass is exactly the three tables.
+    if let Some(pass) = formula.as_single_pass()
+        && pass.saturation.is_none()
+    {
+        for v in 0..=255u8 {
+            let want = pass.luts.map_or([v; 3], |[r, g, b]| {
+                [r[usize::from(v)], g[usize::from(v)], b[usize::from(v)]]
+            });
+            assert_eq!(formula.apply([v; 3]), want, "single pass of {text:?}");
         }
     }
-    assert_eq!(got, want, "formula {text:?}, stride {stride}");
+
+    let mut got = input.buf.clone();
+    let mut want = input.buf;
+    match input.layout {
+        Layout::Rgb => {
+            formula.apply_rgb(got.as_chunks_mut::<3>().0);
+            for px in want.as_chunks_mut::<3>().0 {
+                *px = formula.apply(*px);
+            }
+        }
+        Layout::Rgba(skip) => {
+            let transparent = if skip {
+                Transparent::Skip
+            } else {
+                Transparent::Process
+            };
+            formula.apply_rgba(got.as_chunks_mut::<4>().0, transparent);
+            for px in want.as_chunks_mut::<4>().0 {
+                if skip && px[3] == 0 {
+                    continue;
+                }
+                let [r, g, b] = formula.apply([px[0], px[1], px[2]]);
+                px[..3].copy_from_slice(&[r, g, b]);
+            }
+        }
+    }
+    assert_eq!(got, want, "formula {text:?}, layout {:?}", input.layout);
 });
