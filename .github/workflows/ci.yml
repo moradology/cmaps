@@ -52,6 +52,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: x86_64-unknown-linux-gnu
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz
@@ -59,5 +61,5 @@ jobs:
         with:
           workspaces: fuzz
       - run: cargo check --manifest-path fuzz/Cargo.toml
-      - run: cargo fuzz run custom_map -- -max_total_time=30
-      - run: cargo fuzz run formula_buffer -- -max_total_time=30
+      - run: cargo fuzz run --target x86_64-unknown-linux-gnu custom_map -- -max_total_time=30
+      - run: cargo fuzz run --target x86_64-unknown-linux-gnu formula_buffer -- -max_total_time=30
