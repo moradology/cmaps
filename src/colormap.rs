@@ -169,6 +169,10 @@ impl CustomColormap {
                 format!("invalid linear colormap stop {bad}: expected a finite number"),
             ));
         }
+        // `total_cmp` orders -0.0 before +0.0; canonicalise so equal keys keep input order.
+        for (k, _) in &mut stops {
+            *k += 0.0;
+        }
         stops.sort_by(|a, b| a.0.total_cmp(&b.0));
         stops.dedup_by(|later, earlier| later.0 == earlier.0);
         let interp = match space {

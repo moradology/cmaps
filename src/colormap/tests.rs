@@ -274,3 +274,16 @@ fn subnormal_spans_map_endpoints_and_midpoint() {
     let ramp = gray_ramp(0.0, 2.0 * u);
     assert_eq!(ramp.color_at(u), [128, 128, 128, 255]);
 }
+
+#[test]
+fn signed_zero_keys_keep_first_stop() {
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let cmap = CustomColormap::linear(
+        [(0.0, red), (-0.0, blue), (1.0, WHITE)],
+        ColormapSpace::Srgb,
+    )
+    .unwrap();
+    assert_eq!(cmap.color_at(0.0), red);
+    assert_eq!(cmap.color_at(-0.0), red);
+}
