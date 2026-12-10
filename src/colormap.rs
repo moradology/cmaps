@@ -116,7 +116,10 @@ pub enum CustomColormap {
     Discrete {
         /// Colors for keys `0..=255`; unset keys are transparent black.
         lut: Box<ColormapLut>,
-        /// Colors for integer keys outside `0..=255`.
+        /// Colors for integer keys outside `0..=255`. Entries keyed `0..=255` are shadowed by
+        /// `lut` and never read, and no entry is reachable unless `direct_lookup` is true
+        /// (a rescaled lookup always lands in `0..=255`). The constructors and parsers keep
+        /// this map free of in-range keys.
         extra: HashMap<i64, [u8; 4]>,
         /// When true (no explicit rescale was supplied), look up raw integer values directly
         /// instead of rescaling by the dtype range (preserves classified `Uint16`/`Int16`/`Float32` rasters).
@@ -125,16 +128,18 @@ pub enum CustomColormap {
     /// Continuous ramp interpolated between sorted stops.
     ///
     /// Prefer [`CustomColormap::linear_from_stops`] or the JSON parsers, which keep `stops`
-    /// sorted and the `oklab` cache consistent. The `oklab` field only selects OKLab
-    /// interpolation; lookups always convert the two enclosing stops from `stops`, so a stale
-    /// or mismatched cache can never change the result.
+    /// sorted. The `oklab` field is only a *mode flag*: `Some(_)` selects OKLab interpolation
+    /// and `None` selects sRGB. Its contents are never read — lookups convert the two enclosing
+    /// stops from `stops` — so a stale or mismatched cache can never change the result.
     Linear {
         /// Sorted `(stop_value, [r, g, b, a])` control points.
         stops: Vec<(f32, [u8; 4])>,
         /// Look up raw pixel values instead of rescaling them into `0..=255`.
         direct_lookup: bool,
-        /// Each stop's OKLab coordinates (same order as `stops`), built by
-        /// [`CustomColormap::with_space`] for [`ColormapSpace::Oklab`]; `None` lerps in sRGB.
+        /// `Some(_)` interpolates in OKLab, `None` lerps in sRGB. Only the variant matters:
+        /// [`CustomColormap::with_space`] stores an empty (allocation-free) slice, and any
+        /// contents in a hand-built value are ignored. (Phase 2 replaces this with a plain
+        /// [`ColormapSpace`].)
         oklab: Option<Box<[[f32; 3]]>>,
     },
     /// Half-open `[min, max)` intervals; when several match, the last one wins.
@@ -242,7 +247,7 @@ impl CustomColormap {
     /// Build a linear ramp from `(stop_value, [r, g, b, a])` control points, interpolated in
     /// `space`.
     ///
-    /// Stops are sorted and de-duplicated (first wins), and the OKLab cache is built here, so
+    /// Stops are sorted and de-duplicated (first wins), and the colour space is applied here, so
     /// the result is always internally consistent. Prefer this over constructing
     /// [`CustomColormap::Linear`] by hand. Returns an error for an empty stop list, more than
     /// [`Self::MAX_ENTRIES`] stops, or a non-finite stop value.
@@ -390,9 +395,10 @@ impl CustomColormap {
         }
     }
 
-    /// Interpolate a linear ramp in `space`. For [`ColormapSpace::Oklab`] each stop is converted
-    /// to OKLab once here, so rendering only lerps between the two enclosing stops per pixel;
-    /// [`ColormapSpace::Srgb`] drops any OKLab cache. Non-linear colormaps are returned unchanged.
+    /// Interpolate a linear ramp in `space`. For [`ColormapSpace::Oklab`] the two stops enclosing
+    /// each pixel are converted to OKLab at lookup time (a LUT plus a cheap cube root; nothing
+    /// is precomputed); [`ColormapSpace::Srgb`] clears the OKLab mode. Non-linear colormaps are
+    /// returned unchanged.
     pub fn with_space(self, space: ColormapSpace) -> Self {
         match self {
             Self::Linear {
@@ -400,12 +406,9 @@ impl CustomColormap {
                 direct_lookup,
                 ..
             } => {
-                let oklab = (space == ColormapSpace::Oklab && stops.len() >= 2).then(|| {
-                    stops
-                        .iter()
-                        .map(|&(_, [r, g, b, _])| crate::oklab::srgb_to_oklab([r, g, b]))
-                        .collect()
-                });
+                // A single stop never interpolates, so it stays on the sRGB path.
+                let oklab = (space == ColormapSpace::Oklab && stops.len() >= 2)
+                    .then(|| Vec::new().into_boxed_slice());
                 Self::Linear {
                     stops,
                     direct_lookup,
@@ -427,6 +430,8 @@ impl CustomColormap {
     }
 
     /// Map a finite pixel using a supplied reciprocal scale (`255 / span`).
+    /// When [`Self::uses_direct_lookup`] is true the raw value is used and the rescale
+    /// arguments are ignored.
     /// With explicit range endpoints, [`Self::lookup_range`] retains their full precision.
     #[inline(always)]
     pub fn lookup(&self, v: f32, rescale_min: f32, inv_range: f32) -> [u8; 4] {
@@ -497,10 +502,8 @@ impl CustomColormap {
                 }
                 let t = ((x - k0) / span).clamp(0.0, 1.0) as f32;
                 if oklab.is_some() {
-                    // Always derive the endpoints from `stops`: the public `oklab` field can be
-                    // edited independently, and a stale cache of the right length would
-                    // otherwise silently yield colours that disagree with the stops.
-                    // (`srgb_to_oklab` is a LUT plus a cheap cube root.)
+                    // The endpoints always come from `stops`; `oklab` only selects the mode, so
+                    // it cannot go stale.
                     let (p, q) = (
                         crate::oklab::srgb_to_oklab([c0[0], c0[1], c0[2]]),
                         crate::oklab::srgb_to_oklab([c1[0], c1[1], c1[2]]),

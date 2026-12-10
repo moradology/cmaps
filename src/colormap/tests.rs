@@ -484,3 +484,78 @@ fn out_of_range_catalog_index_is_handled_consistently() {
         assert!(std::ptr::eq(good.try_lut().unwrap(), good.lut()));
     }
 }
+
+#[test]
+fn oklab_mode_is_a_flag_with_no_precomputed_table() {
+    let stops = vec![(0.0, [0, 0, 255, 255]), (10.0, [255, 255, 0, 255])];
+    let ok = CustomColormap::linear_from_stops(stops.clone(), true, ColormapSpace::Oklab).unwrap();
+    let CustomColormap::Linear { oklab, .. } = &ok else {
+        unreachable!()
+    };
+    assert_eq!(
+        oklab.as_deref().map(<[_]>::len),
+        Some(0),
+        "no per-stop table"
+    );
+    // The lookup is exactly the OKLab lerp of the enclosing stops.
+    let (p, q) = (
+        crate::oklab::srgb_to_oklab([0, 0, 255]),
+        crate::oklab::srgb_to_oklab([255, 255, 0]),
+    );
+    let expect = crate::oklab::oklab_to_srgb(std::array::from_fn(|k| p[k] + 0.5 * (q[k] - p[k])));
+    assert_eq!(ok.lookup(5.0, 0.0, 1.0)[..3], expect);
+    // ...and differs from sRGB interpolation.
+    let srgb = CustomColormap::linear_from_stops(stops, true, ColormapSpace::Srgb).unwrap();
+    assert_ne!(ok.lookup(5.0, 0.0, 1.0), srgb.lookup(5.0, 0.0, 1.0));
+    // A lone stop stays on the sRGB path.
+    let one =
+        CustomColormap::linear_from_stops(vec![(1.0, [9; 4])], true, ColormapSpace::Oklab).unwrap();
+    assert!(matches!(one, CustomColormap::Linear { oklab: None, .. }));
+}
+
+#[test]
+fn discrete_extra_never_shadows_or_leaks_into_the_byte_range() {
+    // Parsers route 0..=255 into the LUT and only other keys into `extra`.
+    let json = r##"{"5":"#010203","-5":"#040506","256":"#070809"}"##;
+    let CustomColormap::Discrete { lut, extra, .. } =
+        CustomColormap::from_json_str(json, false).unwrap()
+    else {
+        unreachable!()
+    };
+    assert!(extra.keys().all(|k| !(0..=255).contains(k)));
+    assert_eq!(lut.rgba_u32[5].to_le_bytes(), [1, 2, 3, 255]);
+    assert_eq!(extra.len(), 2);
+    // Palette entries past 255 go to `extra`, the first 256 to the LUT.
+    let entries: Vec<[u8; 4]> = (0..300u16).map(|i| [i as u8, 1, 2, 255]).collect();
+    let CustomColormap::Discrete { extra, .. } = CustomColormap::from_rgba_palette(&entries) else {
+        unreachable!()
+    };
+    assert!(extra.keys().all(|k| (256..300).contains(k)) && extra.len() == 44);
+
+    // A hand-built shadowed `extra` entry loses to the LUT.
+    let mut shadow = CustomColormap::from_json_str(r##"{"5":"#010203"}"##, false).unwrap();
+    if let CustomColormap::Discrete { extra, .. } = &mut shadow {
+        extra.insert(5, [9, 9, 9, 9]);
+    }
+    assert_eq!(shadow.lookup(5.0, 0.0, 1.0), [1, 2, 3, 255]);
+}
+
+#[test]
+fn direct_lookup_ignores_rescale_and_rescaled_lookup_never_reaches_extra() {
+    let json = r##"{"2":"#010203","300":"#070809"}"##;
+    let direct = CustomColormap::from_json_str(json, false).unwrap();
+    assert!(direct.uses_direct_lookup());
+    // Whatever the rescale, raw values are looked up.
+    for (min, inv) in [(0.0, 1.0), (0.0, 255.0 / 65535.0), (100.0, 0.5)] {
+        assert_eq!(direct.lookup(2.0, min, inv), [1, 2, 3, 255]);
+        assert_eq!(direct.lookup(300.0, min, inv), [7, 8, 9, 255]);
+    }
+    assert_eq!(direct.lookup_range(300.0, 0.0, 65535.0), [7, 8, 9, 255]);
+    // With an explicit rescale the value is mapped into 0..=255 first, so `extra` (keys
+    // outside that range) is unreachable and the LUT is indexed by the scaled byte.
+    let scaled = CustomColormap::from_json_str(json, true).unwrap();
+    assert!(!scaled.uses_direct_lookup());
+    assert_eq!(scaled.lookup_range(2.0, 0.0, 255.0), [1, 2, 3, 255]);
+    assert_eq!(scaled.lookup_range(1e9, 0.0, 255.0), [0; 4]);
+    assert_eq!(scaled.lookup_range(300.0, 0.0, 300.0), [0; 4]);
+}
