@@ -248,16 +248,18 @@ impl ColorFormula {
     }
 
     /// The formula as one pass (an optional fused LUT, then an optional saturation), or `None`
-    /// when LUT operations follow a `Saturation` or there are several saturations.
+    /// when LUT operations follow a `Saturation`, there are several saturations, or the
+    /// saturation factor is not representable as a finite `f32`.
     pub fn as_single_pass(&self) -> Option<SinglePass<'_>> {
         fn luts([r, g, b]: &[[u8; 256]; 3]) -> Option<[&[u8; 256]; 3]> {
             Some([r, g, b])
         }
+        let sat32 = |s: f64| Some(s as f32).filter(|s| s.is_finite());
         let (luts, saturation) = match self.stages.as_slice() {
             [] => (None, None),
             [ColorStage::Lut(l)] => (luts(l), None),
-            [ColorStage::Saturation(s)] => (None, Some(*s as f32)),
-            [ColorStage::Lut(l), ColorStage::Saturation(s)] => (luts(l), Some(*s as f32)),
+            [ColorStage::Saturation(s)] => (None, Some(sat32(*s)?)),
+            [ColorStage::Lut(l), ColorStage::Saturation(s)] => (luts(l), Some(sat32(*s)?)),
             _ => return None,
         };
         Some(SinglePass { luts, saturation })

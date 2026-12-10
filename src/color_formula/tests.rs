@@ -97,3 +97,13 @@ fn typed_buffers_match_per_pixel_apply() {
         }
     }
 }
+
+#[test]
+fn single_pass_declines_saturation_that_overflows_f32() {
+    let f = ColorFormula::parse("Saturation 1e40").unwrap();
+    assert!(f.as_single_pass().is_none());
+    let f = ColorFormula::parse("Gamma RGB 1.5 Saturation 1e40").unwrap();
+    assert!(f.as_single_pass().is_none());
+    let f = ColorFormula::parse("Saturation 1.5").unwrap();
+    assert_eq!(f.as_single_pass().unwrap().saturation, Some(1.5));
+}
