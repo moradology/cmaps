@@ -1,0 +1,78 @@
+use super::*;
+
+#[test]
+fn catalog_names_are_sorted_unique_and_match_all() {
+    assert_eq!(CATALOG_NAMES.len(), 211);
+    assert!(CATALOG_NAMES.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(ColormapName::ALL.len(), 212);
+    for (i, name) in ColormapName::ALL.iter().enumerate() {
+        assert_eq!(*name as usize, i, "ALL is in discriminant order");
+    }
+}
+
+#[test]
+fn display_from_str_round_trips_for_every_name() {
+    for &name in ColormapName::ALL {
+        assert_eq!(name.as_str().parse::<ColormapName>(), Ok(name));
+        assert_eq!(name.to_string(), name.as_str());
+        assert_eq!(
+            format!(" {} ", name.as_str().to_ascii_uppercase()).parse::<ColormapName>(),
+            Ok(name),
+            "trimmed and case-insensitive"
+        );
+    }
+    assert_eq!(ColormapName::Grayscale.as_str(), "grayscale");
+    assert_eq!(ColormapName::Viridis.as_str(), "viridis");
+    assert_eq!(ColormapName::YlorrdR.as_str(), "ylorrd_r");
+    assert_eq!(ColormapName::Gnuplot2R.as_str(), "gnuplot2_r");
+}
+
+#[test]
+fn aliases_resolve_to_catalog_entries() {
+    assert_eq!("grey".parse(), Ok(ColormapName::Gray));
+    assert_eq!("ndvi".parse(), Ok(ColormapName::Rdylgn));
+    assert_eq!(ColormapName::Ndvi, ColormapName::Rdylgn);
+    // Aliases are spellings, not variants: they display as their target.
+    assert_eq!(ColormapName::Ndvi.to_string(), "rdylgn");
+}
+
+#[test]
+fn unknown_names_are_typed_errors() {
+    for bad in ["", "unknown", "viridis_rr", "gray scale"] {
+        let err = bad.parse::<ColormapName>().unwrap_err();
+        assert_eq!(err.kind(), ColormapErrorKind::UnknownName, "{bad}");
+    }
+    let long = "x".repeat(10_000);
+    let err = long.parse::<ColormapName>().unwrap_err();
+    assert!(
+        err.message().len() < 300,
+        "long input is not echoed in full"
+    );
+}
+
+#[test]
+fn grayscale_is_the_identity_ramp_and_distinct_from_matplotlib_gray() {
+    let lut = ColormapName::Grayscale.lut();
+    for level in 0..=255u8 {
+        assert_eq!(lut.rgb()[usize::from(level)], [level; 3], "grey {level}");
+        assert_eq!(lut.rgba(level), [level, level, level, 255], "grey {level}");
+    }
+    let gray = ColormapName::Gray.lut();
+    assert_eq!(gray.rgb()[33], [32; 3]);
+    assert_ne!(gray, lut);
+}
+
+#[test]
+fn luts_are_static_and_named_correctly() {
+    for &name in ColormapName::ALL {
+        assert!(std::ptr::eq(name.lut(), name.lut()), "{name}");
+    }
+    // Reversed variants are the forward table backwards.
+    let (fwd, rev) = (ColormapName::Viridis.lut(), ColormapName::ViridisR.lut());
+    for i in 0..=255u8 {
+        assert_eq!(fwd.rgba(i), rev.rgba(255 - i));
+    }
+    // viridis starts dark purple and ends yellow.
+    assert_eq!(fwd.rgba(0), [68, 1, 84, 255]);
+    assert_eq!(fwd.rgba(255), [253, 231, 36, 255]);
+}

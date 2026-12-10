@@ -1,0 +1,240 @@
+use super::*;
+use crate::ColormapView;
+
+const LINEAR: JsonKind = JsonKind::Linear(ColormapSpace::Srgb);
+
+fn parse(s: &str, kind: JsonKind) -> CustomColormap {
+    CustomColormap::from_json(s, kind).unwrap_or_else(|e| panic!("{s}: {e}"))
+}
+
+fn kind_of(s: &str, kind: JsonKind) -> ColormapErrorKind {
+    CustomColormap::from_json(s, kind).unwrap_err().kind()
+}
+
+#[test]
+fn objects_are_discrete_and_arrays_are_intervals() {
+    let json = r##"{"-1":[1,2,3,255],"10":[0,100,0,255],"80":[0,100,200,255],"300":"#ff880080"}"##;
+    let cmap = parse(json, JsonKind::Auto);
+    assert_eq!(cmap.color_at(-1.0), [1, 2, 3, 255]);
+    assert_eq!(cmap.color_at(10.0), [0, 100, 0, 255]);
+    assert_eq!(cmap.color_at(80.0), [0, 100, 200, 255]);
+    assert_eq!(cmap.color_at(300.0), [255, 136, 0, 128]);
+    assert_eq!(cmap.color_at(99.0), [0; 4]);
+    assert_eq!(cmap.color_at(0.75), [0; 4]);
+    assert_eq!(
+        parse(json, JsonKind::Auto),
+        CustomColormap::discrete([
+            (-1, [1, 2, 3, 255]),
+            (10, [0, 100, 0, 255]),
+            (80, [0, 100, 200, 255]),
+            (300, [255, 136, 0, 128]),
+        ])
+        .unwrap(),
+        "JSON and code constructors agree"
+    );
+
+    let intervals = parse(
+        r##"[[[0,100],[0,0,255,255]],[[100,500],"#00ff00"]]"##,
+        LINEAR,
+    );
+    assert!(matches!(intervals.view(), ColormapView::Intervals(_)));
+    assert_eq!(intervals.color_at(-0.1), [0; 4]);
+    assert_eq!(intervals.color_at(0.0), [0, 0, 255, 255]);
+    assert_eq!(intervals.color_at(99.9), [0, 0, 255, 255]);
+    assert_eq!(intervals.color_at(100.0), [0, 255, 0, 255]);
+    assert_eq!(intervals.color_at(500.0), [0; 4]);
+}
+
+#[test]
+fn linear_objects_interpolate_in_the_requested_space() {
+    let json = r##"{"0":"#0000ff","255":"#ff0000"}"##;
+    let cmap = parse(json, LINEAR);
+    assert_eq!(cmap.color_at(0.0), [0, 0, 255, 255]);
+    assert_eq!(cmap.color_at(255.0), [255, 0, 0, 255]);
+    assert_eq!(cmap.color_at(127.5), [128, 0, 128, 255]);
+
+    let oklab = parse(json, JsonKind::Linear(ColormapSpace::Oklab));
+    assert!(matches!(
+        oklab.view(),
+        ColormapView::Linear {
+            space: ColormapSpace::Oklab,
+            ..
+        }
+    ));
+    assert_ne!(oklab.color_at(127.5), cmap.color_at(127.5));
+
+    let extreme = parse(r##"{"-3e38":"#000000","3e38":"#ffffff"}"##, LINEAR);
+    assert_eq!(extreme.color_at(0.0), [128, 128, 128, 255]);
+}
+
+#[test]
+fn empty_documents_are_the_empty_kind() {
+    for (text, kind) in [
+        ("{}", JsonKind::Auto),
+        ("{ }", LINEAR),
+        ("[]", JsonKind::Auto),
+    ] {
+        assert_eq!(kind_of(text, kind), ColormapErrorKind::Empty, "{text}");
+    }
+}
+
+#[test]
+fn malformed_documents_and_entries_are_rejected() {
+    for bad in [
+        r#"{"a":"zz"}"#,
+        r##"{"0":"#0000ff","a":"#ff0000"}"##,
+        r#"{"0":"zz"}"#,
+        r#"{"0":null}"#,
+        r##"{"0":"#ff0000zz"}"##,
+        r##"{"0":"#+f+f+f"}"##,
+        r##"{"0":"#+f+f+f+f"}"##,
+        r##"{"0":"#12345"}"##,
+        r#"{"0":["a","b","c"]}"#,
+        r#"{"0":[1,2]}"#,
+        r#"{"0":[1,2,3,4,5]}"#,
+        r#"{"0":[-1,0,0]}"#,
+        r#"{"0":[-1.0,0,0]}"#,
+        r#"{"0":[256,0,0]}"#,
+        r#"{"0":[256.0,0,0]}"#,
+        r#"{"0":[127.5,0,0]}"#,
+    ] {
+        assert_eq!(
+            kind_of(bad, JsonKind::Auto),
+            ColormapErrorKind::InvalidEntry,
+            "{bad}"
+        );
+        assert_eq!(
+            kind_of(bad, LINEAR),
+            ColormapErrorKind::InvalidEntry,
+            "{bad}"
+        );
+    }
+    for bad in ["42", "null", r#""viridis""#, "{", "not json"] {
+        assert_eq!(
+            kind_of(bad, JsonKind::Auto),
+            ColormapErrorKind::InvalidJson,
+            "{bad}"
+        );
+        assert_eq!(
+            kind_of(bad, LINEAR),
+            ColormapErrorKind::InvalidJson,
+            "{bad}"
+        );
+    }
+    for bad in [
+        r##"{"NaN":"#ff0000"}"##,
+        r##"{"inf":"#ff0000"}"##,
+        r##"{"1.5x":"#f00"}"##,
+    ] {
+        assert_eq!(
+            kind_of(bad, LINEAR),
+            ColormapErrorKind::InvalidEntry,
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        kind_of(r##"{"1.5":"#f00"}"##, JsonKind::Auto),
+        ColormapErrorKind::InvalidEntry,
+        "discrete keys are integers"
+    );
+    for bad in [
+        r#"[1]"#,
+        r#"[[[0,1]]]"#,
+        r#"[[[0],[1,2,3]]]"#,
+        r#"[[["a",1],[1,2,3]]]"#,
+        r#"[[[0,1],"zz"]]"#,
+    ] {
+        assert_eq!(
+            kind_of(bad, JsonKind::Auto),
+            ColormapErrorKind::InvalidEntry,
+            "{bad}"
+        );
+    }
+    // Long keys are shortened in messages.
+    let long_key = format!(r#"{{"{}":"zz"}}"#, "k".repeat(5000));
+    let err = CustomColormap::from_json(&long_key, JsonKind::Auto).unwrap_err();
+    assert!(err.message().len() < 300, "{}", err.message().len());
+}
+
+#[test]
+fn every_colour_form_parses() {
+    let discrete = parse(
+        r##"{"1":[10,20,30],"2":"#112233","3":"#11223344","4":"#f0a","5":"#f0a8","6":"0f8","7":[255.0,0.0,128.0],"8":[10.0,20,30.0,255.0]," 9 ":" #010203 "}"##,
+        JsonKind::Auto,
+    );
+    assert_eq!(discrete.color_at(1.0), [10, 20, 30, 255]);
+    assert_eq!(discrete.color_at(2.0), [0x11, 0x22, 0x33, 255]);
+    assert_eq!(discrete.color_at(3.0), [0x11, 0x22, 0x33, 0x44]);
+    assert_eq!(discrete.color_at(4.0), [0xff, 0x00, 0xaa, 255]);
+    assert_eq!(discrete.color_at(5.0), [0xff, 0x00, 0xaa, 0x88]);
+    assert_eq!(discrete.color_at(6.0), [0x00, 0xff, 0x88, 255]);
+    assert_eq!(discrete.color_at(7.0), [255, 0, 128, 255]);
+    assert_eq!(discrete.color_at(8.0), [10, 20, 30, 255]);
+    assert_eq!(discrete.color_at(9.0), [1, 2, 3, 255]);
+}
+
+#[test]
+fn interval_bounds_keep_f64_sentinels() {
+    let interval = parse(
+        r##"[[[-1e308,0],"#00f"],[[0,10],[10.0,20.0,30.0]],[[10,1.7976931348623157e308],"#f008"]]"##,
+        JsonKind::Auto,
+    );
+    assert_eq!(interval.color_at(-1e300), [0, 0, 255, 255]);
+    assert_eq!(interval.color_at(f64::from(f32::MIN)), [0, 0, 255, 255]);
+    assert_eq!(interval.color_at(5.0), [10, 20, 30, 255]);
+    assert_eq!(interval.color_at(1e300), [255, 0, 0, 0x88]);
+    assert_eq!(interval.color_at(-f64::MAX), [0; 4], "below -1e308");
+}
+
+#[test]
+fn size_and_entry_limits_are_typed() {
+    let huge = format!(
+        r#"{{"0":[0,0,0,255]{}}}"#,
+        " ".repeat(CustomColormap::MAX_JSON_BYTES)
+    );
+    assert_eq!(kind_of(&huge, JsonKind::Auto), ColormapErrorKind::TooLarge);
+
+    let n = CustomColormap::MAX_ENTRIES;
+    let object = |count: usize| {
+        let body: Vec<String> = (0..count)
+            .map(|i| format!(r#""{i}":[1,2,3,255]"#))
+            .collect();
+        format!("{{{}}}", body.join(","))
+    };
+    let intervals = |count: usize| {
+        let body: Vec<String> = (0..count)
+            .map(|i| format!(r#"[[{i},{}],[1,2,3,255]]"#, i + 1))
+            .collect();
+        format!("[{}]", body.join(","))
+    };
+    for kind in [JsonKind::Auto, LINEAR] {
+        assert!(CustomColormap::from_json(&object(n), kind).is_ok());
+        assert_eq!(
+            kind_of(&object(n + 1), kind),
+            ColormapErrorKind::TooManyEntries
+        );
+    }
+    assert!(CustomColormap::from_json(&intervals(n), JsonKind::Auto).is_ok());
+    assert_eq!(
+        kind_of(&intervals(n + 1), JsonKind::Auto),
+        ColormapErrorKind::TooManyEntries
+    );
+
+    // Pre-decoded JSON goes through the same entry cap.
+    let val: serde_json::Value = serde_json::from_str(&intervals(n + 1)).unwrap();
+    let err = CustomColormap::from_json_value(&val, JsonKind::Auto).unwrap_err();
+    assert_eq!(err.kind(), ColormapErrorKind::TooManyEntries);
+}
+
+#[test]
+fn a_byte_keyed_document_is_a_byte_lut() {
+    let cmap = parse(r##"{"0":"#000","255":"#fff"}"##, JsonKind::Auto);
+    let lut = cmap.as_byte_lut().expect("keys within 0..=255");
+    assert_eq!(lut.rgba(255), [255; 4]);
+    assert_eq!(lut.rgba(128), [0; 4]);
+    assert!(
+        parse(r##"{"256":"#fff"}"##, JsonKind::Auto)
+            .as_byte_lut()
+            .is_none()
+    );
+}

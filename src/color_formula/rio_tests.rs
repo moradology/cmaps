@@ -38,10 +38,10 @@ fn every_byte_goes_where_rio_tiler_puts_it() {
     for (formula, [r, g, b]) in cases {
         let f = ColorFormula::parse(&formula).unwrap();
         for i in 0..=255u8 {
-            let got = f.apply_rgb(i, i, i);
+            let got = f.apply([i, i, i]);
             assert_eq!(
                 got,
-                (r[usize::from(i)], g[usize::from(i)], b[usize::from(i)]),
+                [r[usize::from(i)], g[usize::from(i)], b[usize::from(i)]],
                 "{formula}: byte {i}"
             );
         }
@@ -60,8 +60,8 @@ fn saturation_lands_where_rio_tiler_puts_it() {
             for &green in &levels {
                 for &blue in &levels {
                     assert_eq!(
-                        f.apply_rgb(red, green, blue),
-                        (r[i], g[i], b[i]),
+                        f.apply([red, green, blue]),
+                        [r[i], g[i], b[i]],
                         "{formula}: ({red}, {green}, {blue})"
                     );
                     i += 1;
@@ -98,8 +98,8 @@ fn sigmoidal_rejects_out_of_range_bias_and_keeps_sub_epsilon_contrast_identity()
     for expr in ["Sigmoidal RGB 1e-20 0.5", "Sigmoidal RGB -1e-20 0.5"] {
         let f = ColorFormula::parse(expr).unwrap();
         assert_eq!(
-            f.apply_rgb(10, 128, 250),
-            (10, 128, 250),
+            f.apply([10, 128, 250]),
+            [10, 128, 250],
             "{expr} must be identity"
         );
     }

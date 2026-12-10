@@ -1,105 +1,191 @@
-//! The 256-entry colormap lookup table shared by named and custom colormaps.
+//! The 256-entry colormap lookup table shared by named and custom colormaps, and the palette
+//! used to encode it as an indexed PNG with a transparent nodata entry.
 
-#[cfg(feature = "json")]
-use crate::error::ParseColormapError;
-
-/// L1-resident 256-entry colormap LUT in both RGBA8 (`[u32; 256]`) and opaque RGB8 (`[[u8; 3]; 256]`).
-#[derive(Clone)]
+/// L1-resident 256-entry colormap LUT, held as packed RGBA8 and as opaque RGB8.
+///
+/// Both views and the [`NodataPalette`] are built together by the constructors and are
+/// read-only afterwards, so they cannot disagree.
+///
+/// ```
+/// use cmaps::ColormapLut;
+///
+/// let mut table = [[0u8; 3]; 256];
+/// table[7] = [1, 2, 3];
+/// let lut = ColormapLut::from_rgb(&table);
+/// assert_eq!(lut.rgba(7), [1, 2, 3, 255]);
+/// assert_eq!(lut.rgb()[7], [1, 2, 3]);
+/// assert_eq!(lut.rgba_u32()[7], u32::from_le_bytes([1, 2, 3, 255]));
+/// ```
+#[derive(Clone, PartialEq, Eq)]
 #[repr(align(64))]
 pub struct ColormapLut {
     /// Little-endian packed RGBA8 per entry (`u32::from_le_bytes([r, g, b, a])`).
-    pub rgba_u32: [u32; 256],
+    rgba_u32: [u32; 256],
     /// RGB8 per entry, matching the first three bytes of `rgba_u32`.
-    pub rgb: [[u8; 3]; 256],
-    /// The palette of a palette PNG with empty pixels: index 0 is transparent and the 256
-    /// entries share the other 255. Entry `nodata_merged` shares the index of the entry before
-    /// it, the one nearest it in colour, so the picture is exact for the colour maps that
-    /// repeat a colour next to itself and, for the rest, one entry is drawn with its
-    /// neighbour's colour (one step of one channel for most maps). `nodata_index` places a
-    /// byte value.
-    pub(crate) nodata_plte: [u8; 768],
-    pub(crate) nodata_merged: u8,
+    rgb: [[u8; 3]; 256],
+    /// Indexed-PNG palette derived from `rgb`.
+    nodata: NodataPalette,
 }
 
 impl std::fmt::Debug for ColormapLut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ColormapLut")
-            .field("entries", &256usize)
-            .field("nodata_merged", &self.nodata_merged)
+            .field("first", &self.rgba(0))
+            .field("last", &self.rgba(255))
             .finish_non_exhaustive()
     }
 }
 
-/// Where a byte value (rio-tiler's `rescale_u8`) goes in `ColormapLut::nodata_plte`: as
-/// arithmetic, not a table, so the loops that call it stay vectorised.
-#[inline(always)]
-pub fn nodata_index(v: u8, merged: u8) -> u8 {
-    v + u8::from(v < merged)
-}
-
 impl ColormapLut {
-    /// Build a LUT from RGBA and RGB tables (callers must keep both in sync).
-    pub fn new(rgba_u32: [u32; 256], rgb: [[u8; 3]; 256]) -> Self {
-        let step = |i: usize| -> u32 {
-            (0..3)
-                .map(|k| u32::from(rgb[i - 1][k].abs_diff(rgb[i][k])).pow(2))
-                .sum()
-        };
-        let nodata_merged = (1..256).min_by_key(|i| step(*i)).unwrap_or(1) as u8;
-        let mut nodata_plte = [0u8; 768];
-        for v in (0..=255u8).filter(|v| *v != nodata_merged) {
-            let at = usize::from(nodata_index(v, nodata_merged)) * 3;
-            nodata_plte[at..at + 3].copy_from_slice(&rgb[usize::from(v)]);
-        }
+    /// Build a LUT from 256 straight-alpha RGBA entries.
+    pub fn from_rgba(table: &[[u8; 4]; 256]) -> Self {
+        let rgba_u32 = table.map(u32::from_le_bytes);
+        let rgb = table.map(|[r, g, b, _]| [r, g, b]);
         Self {
             rgba_u32,
+            nodata: NodataPalette::from_rgb(&rgb),
             rgb,
-            nodata_plte,
-            nodata_merged,
         }
     }
 
-    /// Build an opaque LUT from a 256-entry RGB table.
-    pub fn from_rgb_table(rgb: [[u8; 3]; 256]) -> Self {
-        let mut rgba_u32 = [0u32; 256];
-        for i in 0..256 {
-            let c = rgb[i];
-            rgba_u32[i] = u32::from_le_bytes([c[0], c[1], c[2], 255]);
+    /// Build an opaque LUT (alpha 255 everywhere) from 256 RGB entries.
+    pub fn from_rgb(table: &[[u8; 3]; 256]) -> Self {
+        Self {
+            rgba_u32: table.map(|[r, g, b]| u32::from_le_bytes([r, g, b, 255])),
+            rgb: *table,
+            nodata: NodataPalette::from_rgb(table),
         }
-        Self::new(rgba_u32, rgb)
     }
 
-    /// Parse TiTiler custom JSON colormap `{"0":[r,g,b,a], "128":"#rrggbb", ...}`.
-    ///
-    /// Keys that are not integers in `0..=255` and unparseable colors are skipped.
-    ///
-    /// Shares the size limits of [`crate::CustomColormap::parse_opt`]
-    /// ([`crate::CustomColormap::MAX_JSON_BYTES`] and [`crate::CustomColormap::MAX_ENTRIES`]).
-    #[cfg(feature = "json")]
-    pub fn from_json_str(json_str: &str) -> Result<Self, ParseColormapError> {
-        crate::colormap::check_json_len(json_str)?;
-        let val: serde_json::Value = serde_json::from_str(json_str)
-            .map_err(|e| ParseColormapError::new(format!("invalid colormap JSON: {e}")))?;
-        let obj = val.as_object().ok_or_else(|| {
-            ParseColormapError::new(
-                "colormap JSON must be an object mapping index -> [r,g,b(,a)] or #rrggbb(aa)",
-            )
-        })?;
-        crate::colormap::check_entry_count(obj.len())?;
-        let mut rgba_u32 = [0u32; 256];
-        let mut rgb = [[0u8; 3]; 256];
-        for (k, v) in obj {
-            let Ok(idx) = k.parse::<usize>() else {
-                continue;
-            };
-            if idx >= 256 {
-                continue;
-            }
-            if let Some([r, g, b, a]) = crate::colormap::parse_json_rgba(v) {
-                rgb[idx] = [r, g, b];
-                rgba_u32[idx] = u32::from_le_bytes([r, g, b, a]);
-            }
+    /// Packed RGBA8 entries (`u32::from_le_bytes([r, g, b, a])`). Hoist the reference out of
+    /// hot loops; indexing with a `u8` cast to `usize` needs no bounds check.
+    #[inline(always)]
+    pub fn rgba_u32(&self) -> &[u32; 256] {
+        &self.rgba_u32
+    }
+
+    /// RGB8 entries (the first three bytes of each [`Self::rgba_u32`] entry).
+    #[inline(always)]
+    pub fn rgb(&self) -> &[[u8; 3]; 256] {
+        &self.rgb
+    }
+
+    /// The RGBA8 entry for byte `i`.
+    #[inline(always)]
+    pub fn rgba(&self, i: u8) -> [u8; 4] {
+        self.rgba_u32[usize::from(i)].to_le_bytes()
+    }
+
+    /// The indexed-PNG palette of this LUT with a transparent nodata entry.
+    #[inline(always)]
+    pub fn nodata_palette(&self) -> &NodataPalette {
+        &self.nodata
+    }
+}
+
+/// The palette of an indexed PNG with empty (nodata) pixels: index 0 is left for nodata
+/// (transparent via `tRNS`) and the 256 colormap entries share the other 255 indices.
+///
+/// One entry, the *merged* one, shares the index of the entry before it, chosen as the
+/// adjacent pair nearest in colour. The picture is exact for colormaps that repeat a colour
+/// next to itself and otherwise draws one entry with its neighbour's colour (one step of one
+/// channel for most maps). [`NodataPalette::index`] places a byte value.
+///
+/// ```
+/// use cmaps::NodataPalette;
+///
+/// let gray: [[u8; 3]; 256] = std::array::from_fn(|i| [i as u8; 3]);
+/// let pal = NodataPalette::from_rgb(&gray);
+/// for v in 0..=255u8 {
+///     let i = usize::from(pal.index(v));
+///     assert_ne!(i, 0, "index 0 is reserved for nodata");
+///     assert!(pal.plte()[3 * i].abs_diff(v) <= 1, "exact but for the merged entry");
+/// }
+/// ```
+#[derive(Clone, PartialEq, Eq)]
+pub struct NodataPalette {
+    plte: [u8; 768],
+    merged: u8,
+}
+
+impl std::fmt::Debug for NodataPalette {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodataPalette")
+            .field("merged", &self.merged)
+            .finish_non_exhaustive()
+    }
+}
+
+impl NodataPalette {
+    /// Build the palette for a 256-entry RGB table.
+    pub fn from_rgb(table: &[[u8; 3]; 256]) -> Self {
+        let step = |i: usize| -> u32 {
+            (0..3)
+                .map(|k| u32::from(table[i - 1][k].abs_diff(table[i][k])).pow(2))
+                .sum()
+        };
+        // `min_by_key` keeps the first minimum; `1..256` is never empty.
+        let merged = (1..256).min_by_key(|i| step(*i)).unwrap_or(1) as u8;
+        let mut pal = Self {
+            plte: [0u8; 768],
+            merged,
+        };
+        for v in (0..=255u8).filter(|v| *v != merged) {
+            let at = usize::from(pal.index(v)) * 3;
+            pal.plte[at..at + 3].copy_from_slice(&table[usize::from(v)]);
         }
-        Ok(Self::new(rgba_u32, rgb))
+        pal
+    }
+
+    /// The `PLTE` chunk payload: 256 RGB triples, entry 0 being the nodata slot (black).
+    #[inline(always)]
+    pub fn plte(&self) -> &[u8; 768] {
+        &self.plte
+    }
+
+    /// The palette index (`1..=255`) of byte value `v`. Branch-free arithmetic rather than a
+    /// table, so loops that call it stay vectorised.
+    #[inline(always)]
+    pub fn index(&self, v: u8) -> u8 {
+        v + u8::from(v < self.merged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nodata_palette_reserves_index_zero_and_places_every_byte() {
+        // A ramp whose only repeated neighbour is at 100/101.
+        let mut table: [[u8; 3]; 256] = std::array::from_fn(|i| [i as u8, 0, 255 - i as u8]);
+        table[101] = table[100];
+        let lut = ColormapLut::from_rgb(&table);
+        let pal = lut.nodata_palette();
+        assert_eq!(pal.merged, 101);
+        assert_eq!(&pal.plte()[..3], &[0, 0, 0]);
+        for v in 0..=255u8 {
+            let i = usize::from(pal.index(v));
+            assert!((1..=255).contains(&i));
+            // Exact: the merged entry repeats its predecessor's colour.
+            assert_eq!(pal.plte()[3 * i..3 * i + 3], table[usize::from(v)], "{v}");
+        }
+        assert_eq!(pal.index(100), pal.index(101));
+    }
+
+    #[test]
+    fn views_agree() {
+        let table: [[u8; 4]; 256] = std::array::from_fn(|i| [i as u8, 1, 2, (i / 2) as u8]);
+        let lut = ColormapLut::from_rgba(&table);
+        for i in 0..=255u8 {
+            let [r, g, b, a] = table[usize::from(i)];
+            assert_eq!(lut.rgba(i), [r, g, b, a]);
+            assert_eq!(lut.rgb()[usize::from(i)], [r, g, b]);
+        }
+        assert_eq!(
+            lut.nodata_palette(),
+            &NodataPalette::from_rgb(lut.rgb()),
+            "palette is built from the RGB view"
+        );
     }
 }

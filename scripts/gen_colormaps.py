@@ -8,7 +8,7 @@ Generate (or verify) the embedded colormap table `src/colormaps_all.bin`.
 
 Extracts all 211 RGBA8 colormaps (256 entries each) from `rio-tiler`
 (`rio_tiler.colormap.cmap`), sorted by lowercase name to match
-`COLORMAP_CATALOG_NAMES` in `src/colormap_catalog.rs`, and writes them in the
+the `catalog!` name list in `src/name.rs`, and writes them in the
 crate's planar byte-delta layout: per colormap, four 256-byte planes (R, G, B, A),
 each storing wrapping deltas between consecutive entries (the first entry is a
 delta from 0).
@@ -33,21 +33,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_BIN = ROOT / "src/colormaps_all.bin"
-CATALOG_RS = ROOT / "src/colormap_catalog.rs"
+NAMES_RS = ROOT / "src/name.rs"
 SOURCE_RIO_TILER_VERSION = "9.4.14"
 ENTRIES = 256
 
 
-def parse_catalog_names(catalog_rs: Path) -> list[str]:
-    text = catalog_rs.read_text(encoding="utf-8")
-    m = re.search(
-        r"pub const COLORMAP_CATALOG_NAMES:\s*&\[&str;\s*\d+\]\s*=\s*&\[(.*?)\];",
-        text,
-        re.DOTALL,
-    )
+def parse_catalog_names(names_rs: Path) -> list[str]:
+    """The names in the `catalog! { Variant => "name", ... }` invocation, in order."""
+    text = names_rs.read_text(encoding="utf-8")
+    m = re.search(r"^catalog! \{\n(.*?)^\}", text, re.DOTALL | re.MULTILINE)
     if not m:
-        raise RuntimeError(f"Could not find COLORMAP_CATALOG_NAMES in {catalog_rs}")
-    return re.findall(r'"([^"]+)"', m.group(1))
+        raise RuntimeError(f"Could not find the catalog! name list in {names_rs}")
+    return re.findall(r'^\s*\w+ => "([^"]+)",$', m.group(1), re.MULTILINE)
 
 
 def encode_planar_delta(table: list[tuple[int, int, int, int]]) -> bytes:
@@ -95,11 +92,11 @@ def main() -> int:
             "(run with `uv run scripts/gen_colormaps.py`)"
         )
 
-    catalog_names = parse_catalog_names(CATALOG_RS)
+    catalog_names = parse_catalog_names(NAMES_RS)
     if names != catalog_names:
         raise SystemExit(
             f"Colormap name list mismatch: rio-tiler has {len(names)} entries, "
-            f"colormap_catalog.rs has {len(catalog_names)} entries."
+            f"src/name.rs has {len(catalog_names)} entries."
         )
 
     if args.verify:

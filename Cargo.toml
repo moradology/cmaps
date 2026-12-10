@@ -22,7 +22,7 @@ include = [
 ]
 
 [features]
-default = ["catalog", "json"]
+default = ["catalog"]
 ## The 211 built-in colormaps (~216 KB of embedded palette data).
 catalog = []
 ## TiTiler custom JSON colormap parsing.

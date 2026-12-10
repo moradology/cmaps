@@ -1,30 +1,33 @@
 //! Colormaps, zero-allocation 256-entry LUTs, and `rio-color` style color formulas.
 //!
-//! * [`ColormapName`] — 211 built-in named colormaps (matplotlib, cmocean, ColorBrewer and
-//!   rio-tiler custom ramps) resolved to a static [`ColormapLut`] with no per-call allocation.
-//! * [`CustomColormap`] — TiTiler-style JSON colormaps (discrete, linear, interval).
+//! * `ColormapName` (`catalog` feature) — 211 built-in named colormaps (matplotlib, cmocean,
+//!   ColorBrewer and rio-tiler custom ramps) plus the identity `Grayscale` ramp, each resolved
+//!   to a static [`ColormapLut`] with no per-call allocation.
+//! * [`CustomColormap`] — discrete, linear and interval colormaps, built in code or (with the
+//!   `json` feature) from TiTiler-style JSON. [`Rescale`] maps values into `0..=255`.
 //! * [`ColorFormula`] — `Gamma`, `Sigmoidal` and `Saturation` operations compiled into LUTs.
+//! * [`oklab`] — OKLab conversion, blending and relighting.
 //!
 //! ```
 //! # #[cfg(feature = "catalog")] {
-//! use cmaps::{ColormapName, ColorFormula};
+//! use cmaps::{ColorFormula, ColormapName};
 //!
 //! let lut = "viridis".parse::<ColormapName>().unwrap().lut();
-//! let [r, g, b] = lut.rgb[128];
-//! assert_eq!([r, g, b], lut.rgba_u32[128].to_le_bytes()[..3]);
+//! let rgb = lut.rgb()[128];
+//! assert_eq!(rgb, lut.rgba(128)[..3]);
 //!
 //! let f = ColorFormula::parse("Gamma RGB 1.5 Sigmoidal RGB 10 0.35").unwrap();
-//! let (r, g, b) = f.apply_rgb(r, g, b);
-//! # let _ = (r, g, b);
+//! let graded = f.apply(rgb);
+//! # let _ = graded;
 //! # }
 //! ```
 //!
 //! # Cargo features
 //!
-//! * `catalog` (default) — the 211 built-in colormaps ([`ColormapName`], [`catalog_lut`], …).
-//!   Disable it to drop the ~216 KB embedded table, e.g. for size-sensitive WASM builds.
-//! * `json` (default) — TiTiler JSON colormap parsing via `serde_json`
-//!   ([`CustomColormap::parse_opt`], [`ColormapLut::from_json_str`], …).
+//! * `catalog` (default) — the 211 built-in colormaps (`ColormapName`). Disable it to drop
+//!   the ~216 KB embedded table, e.g. for size-sensitive WASM builds.
+//! * `json` — TiTiler JSON colormap parsing via `serde_json` (`CustomColormap::from_json`,
+//!   `CustomColormap::from_json_value`, `JsonKind`).
 //!
 //! See `PROVENANCE.md` for the licenses of the embedded palette data.
 
@@ -38,19 +41,23 @@ mod colormap;
 mod colormap_catalog;
 mod error;
 mod lut;
+#[cfg(feature = "catalog")]
+mod name;
 pub mod oklab;
 mod srgb;
 
-pub use color_formula::{ColorFormula, LutThenSaturation, RgbLutRefs};
+pub use color_formula::{ColorFormula, SinglePass, Transparent};
+#[cfg(feature = "json")]
+#[cfg_attr(docsrs, doc(cfg(feature = "json")))]
+pub use colormap::JsonKind;
+pub use colormap::{ColormapSpace, ColormapView, CustomColormap, Rescale};
+pub use error::{ColorFormulaError, ColorFormulaErrorKind, ColormapError, ColormapErrorKind};
+pub use lut::{ColormapLut, NodataPalette};
 #[cfg(feature = "catalog")]
 #[cfg_attr(docsrs, doc(cfg(feature = "catalog")))]
-pub use colormap::ColormapName;
-pub use colormap::{ColormapLut, ColormapSpace, CustomColormap, build_nodata_plte};
-#[cfg(feature = "catalog")]
-#[cfg_attr(docsrs, doc(cfg(feature = "catalog")))]
-pub use colormap_catalog::{
-    COLORMAP_CATALOG_NAMES, catalog_lut, lookup_catalog_index, lookup_catalog_index_const,
-    try_catalog_lut,
-};
-pub use error::{ColorFormulaError, ParseColormapError, ParseColormapErrorKind};
-pub use lut::nodata_index;
+pub use name::ColormapName;
+
+/// The README example, compiled and run as a doctest.
+#[cfg(all(doctest, feature = "catalog"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

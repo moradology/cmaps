@@ -1,7 +1,8 @@
 //! Shared OKLab colour math (Björn Ottosson's OKLab) with radial linear-sRGB gamut clipping.
 //!
-//! Used by perceptual 1D linear colormaps ([`crate::ColormapSpace::Oklab`]) and exposed for
-//! callers that want to interpolate colours in OKLab themselves.
+//! Used by perceptual linear colormaps ([`crate::ColormapSpace::Oklab`]) and exposed for
+//! callers that want to interpolate colours in OKLab, or relight a colour (hillshading) with
+//! [`LightnessPlan`], themselves.
 
 use crate::srgb::srgb_to_linear_f64;
 
@@ -21,7 +22,7 @@ fn srgb_byte_to_linear(byte: u8) -> f32 {
 /// back to the exact `powf` formula.
 #[cold]
 #[inline(never)]
-pub fn linear_to_srgb_ch_exact(c: f32) -> u8 {
+fn linear_to_srgb_ch_exact(c: f32) -> u8 {
     let s = 1.055 * c.powf(1.0 / 2.4) - 0.055;
     (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
 }
@@ -84,7 +85,7 @@ pub fn srgb_to_oklab(rgb: [u8; 3]) -> [f32; 3] {
 /// Pre-multiply OKLab `(a, b)` into the `(dl, dm, ds)` LMS offsets used by [`oklab_plan_to_srgb`].
 #[inline(always)]
 #[allow(clippy::excessive_precision)]
-pub fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
+fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
     [
         0.3963377774 * a + 0.2158037573 * b,
         -0.1055613458 * a - 0.0638541728 * b,
@@ -96,7 +97,7 @@ pub fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
 /// chroma offsets, with smooth radial linear-sRGB gamut preservation.
 #[inline(always)]
 #[allow(clippy::excessive_precision)]
-pub fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
+fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
     let l_p = l_new + dl;
     let m_p = l_new + dm;
     let s_p = l_new + ds;
@@ -142,6 +143,45 @@ pub fn oklab_to_srgb(lab: [f32; 3]) -> [u8; 3] {
     oklab_plan_to_srgb(l, dl, dm, ds)
 }
 
+/// A colour's OKLab chroma held fixed while its lightness varies: the conversion work that
+/// does not depend on lightness is done once in [`LightnessPlan::new`], so relighting a colour
+/// many times (hillshading a colormapped DEM, for example) is cheap.
+///
+/// ```
+/// use cmaps::oklab::{LightnessPlan, srgb_to_oklab};
+///
+/// let plan = LightnessPlan::new([200, 80, 40]);
+/// let darker = plan.with_lightness(plan.lightness() * 0.6);
+/// assert!(srgb_to_oklab(darker)[0] < plan.lightness());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightnessPlan {
+    dl: f32,
+    dm: f32,
+    ds: f32,
+    l: f32,
+}
+
+impl LightnessPlan {
+    /// Plan for relighting the sRGB colour `rgb`.
+    pub fn new(rgb: [u8; 3]) -> Self {
+        let [l, a, b] = srgb_to_oklab(rgb);
+        let [dl, dm, ds] = ab_to_lms_offsets(a, b);
+        Self { dl, dm, ds, l }
+    }
+
+    /// The colour's own OKLab lightness `L` (`0.0` black to `1.0` white).
+    pub fn lightness(&self) -> f32 {
+        self.l
+    }
+
+    /// The colour at OKLab lightness `l`, gamut-clipped toward gray of that lightness.
+    #[inline(always)]
+    pub fn with_lightness(&self, l: f32) -> [u8; 3] {
+        oklab_plan_to_srgb(l, self.dl, self.dm, self.ds)
+    }
+}
+
 /// Interpolate two straight-alpha RGBA colours in OKLab (alpha linearly) at `t ∈ [0, 1]`.
 pub fn lerp_oklab_rgba(c0: [u8; 4], c1: [u8; 4], t: f32) -> [u8; 4] {
     let p = srgb_to_oklab([c0[0], c0[1], c0[2]]);
@@ -173,6 +213,19 @@ mod tests {
             1.055 * c.powf(1.0 / 2.4) - 0.055
         };
         (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+    }
+
+    #[test]
+    fn lightness_plan_matches_oklab_round_trip() {
+        for rgb in [[0, 0, 0], [255, 255, 255], [200, 80, 40], [12, 200, 180]] {
+            let plan = LightnessPlan::new(rgb);
+            let lab = srgb_to_oklab(rgb);
+            assert_eq!(plan.lightness(), lab[0]);
+            assert_eq!(plan.with_lightness(lab[0]), oklab_to_srgb(lab));
+            for l in [0.0, 0.3, 0.7, 1.0] {
+                assert_eq!(plan.with_lightness(l), oklab_to_srgb([l, lab[1], lab[2]]));
+            }
+        }
     }
 
     #[test]

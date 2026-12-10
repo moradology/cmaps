@@ -6,14 +6,12 @@ fn space_separated_and_ordered_saturation_and_channel_validation() {
     let f_space = ColorFormula::parse("Gamma RGB 2.0 Saturation 0.0 Sigmoidal RGB 5 0.5").unwrap();
     let f_comma =
         ColorFormula::parse("Gamma RGB 2.0, Saturation 0.0, Sigmoidal RGB 5 0.5").unwrap();
-    assert_eq!(
-        f_space.apply_rgb(200, 100, 50),
-        f_comma.apply_rgb(200, 100, 50)
-    );
+    assert_eq!(f_space, f_comma);
+    assert_eq!(f_space.apply([200, 100, 50]), f_comma.apply([200, 100, 50]));
 
     // Ordering: Saturation 0.0 -> Gamma R 2.0 must produce R != G (unlike Gamma first then Saturation 0.0)
     let sat_then_gamma = ColorFormula::parse("Saturation 0.0 Gamma R 2.0").unwrap();
-    let (r1, g1, b1) = sat_then_gamma.apply_rgb(200, 100, 50);
+    let [r1, g1, b1] = sat_then_gamma.apply([200, 100, 50]);
     assert!(
         r1 > g1 && g1 == b1,
         "expected red boosted after desaturate, got ({r1},{g1},{b1})"
@@ -21,7 +19,81 @@ fn space_separated_and_ordered_saturation_and_channel_validation() {
 
     // Negative sigmoidal contrast is valid (reduces contrast)
     assert!(ColorFormula::parse("Sigmoidal RGB -5 0.5").is_ok());
+}
 
-    // Unknown channel letters must be rejected
-    assert!(ColorFormula::parse("Gamma XYZ 1.5").is_err());
+#[test]
+fn errors_carry_a_kind() {
+    let kind = |s: &str| ColorFormula::parse(s).unwrap_err().kind();
+    assert_eq!(kind("Gamma XYZ 1.5"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Gamma RGB"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Gamma RGB x"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Gamma RGB 0"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Sigmoidal RGB 10"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Saturation -1"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Contrast RGB 2"), ColorFormulaErrorKind::UnknownOp);
+    let long = "Gamma RGB 1.5 ".repeat(200);
+    assert_eq!(kind(&long), ColorFormulaErrorKind::TooLong);
+    let stages = "Saturation 1 ".repeat(ColorFormula::MAX_STAGES + 1);
+    assert_eq!(kind(&stages), ColorFormulaErrorKind::TooManyStages);
+    let stages = "Saturation 1 ".repeat(ColorFormula::MAX_STAGES);
+    assert!(ColorFormula::parse(&stages).is_ok());
+}
+
+#[test]
+fn single_pass_shapes() {
+    let identity = ColorFormula::parse("").unwrap();
+    let pass = identity.as_single_pass().unwrap();
+    assert!(pass.luts.is_none() && pass.saturation.is_none());
+    assert_eq!(identity.apply([1, 2, 3]), [1, 2, 3]);
+
+    let f = ColorFormula::parse("Gamma R 2 Saturation 1.5").unwrap();
+    let pass = f.as_single_pass().unwrap();
+    let [r, g, _] = pass.luts.unwrap();
+    let gamma_only = ColorFormula::parse("Gamma R 2").unwrap();
+    assert_eq!(r[64], gamma_only.apply([64, 0, 0])[0]);
+    assert_eq!(g[64], 64);
+    assert_eq!(pass.saturation, Some(1.5));
+
+    assert!(
+        ColorFormula::parse("Saturation 1.5 Gamma R 2")
+            .unwrap()
+            .as_single_pass()
+            .is_none()
+    );
+}
+
+#[test]
+fn typed_buffers_match_per_pixel_apply() {
+    for text in [
+        "Gamma RGB 1.7",
+        "Gamma G 1.2 Saturation 1.3 Sigmoidal RB 8 0.4",
+    ] {
+        let f = ColorFormula::parse(text).unwrap();
+        let mut bytes: Vec<u8> = (0..=255u8).cycle().step_by(7).take(4 * 50).collect();
+        // Some transparent pixels.
+        bytes[3] = 0;
+        bytes[43] = 0;
+
+        let mut rgb = bytes.clone();
+        f.apply_rgb(rgb.as_chunks_mut::<3>().0);
+        for (got, src) in rgb.as_chunks::<3>().0.iter().zip(bytes.as_chunks::<3>().0) {
+            assert_eq!(*got, f.apply(*src), "{text}");
+        }
+        // The trailing partial pixel (200 % 3 = 2 bytes) is the caller's, untouched.
+        assert_eq!(rgb[198..], bytes[198..]);
+
+        for transparent in [Transparent::Skip, Transparent::Process] {
+            let mut rgba = bytes.clone();
+            f.apply_rgba(rgba.as_chunks_mut::<4>().0, transparent);
+            for (got, src) in rgba.as_chunks::<4>().0.iter().zip(bytes.as_chunks::<4>().0) {
+                let want = if src[3] == 0 && transparent == Transparent::Skip {
+                    [src[0], src[1], src[2]]
+                } else {
+                    f.apply([src[0], src[1], src[2]])
+                };
+                assert_eq!(got[..3], want, "{text} {transparent:?}");
+                assert_eq!(got[3], src[3], "alpha untouched");
+            }
+        }
+    }
 }

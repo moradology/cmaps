@@ -1,303 +1,327 @@
-use crate::error::ColorFormulaError;
-#[derive(Debug, Clone)]
+//! `rio-color` style color formulas (`Gamma`, `Sigmoidal`, `Saturation`) compiled to LUTs.
+
+use crate::error::{ColorFormulaError, ColorFormulaErrorKind};
+
+#[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)] // Inline 3x256 LUT avoids pointer chasing per pixel
 enum ColorStage {
-    Lut {
-        r: [u8; 256],
-        g: [u8; 256],
-        b: [u8; 256],
-    },
+    /// One table per channel, R, G, B.
+    Lut([[u8; 256]; 3]),
     Saturation(f64),
 }
-
-/// Borrowed `(R, G, B)` 256-entry color lookup tables.
-pub type RgbLutRefs<'a> = (&'a [u8; 256], &'a [u8; 256], &'a [u8; 256]);
-
-/// Optional fused RGB LUT stage followed by an optional LCH saturation factor.
-pub type LutThenSaturation<'a> = (Option<RgbLutRefs<'a>>, Option<f32>);
 
 /// Precompiled `rio-color` color-formula pipeline (supports `Gamma`, `Sigmoidal`, and
 /// `Saturation`, with either space-separated or comma-separated ops, e.g.
 /// `"Gamma RGB 1.5 Sigmoidal RGB 15 0.35 Saturation 1.2"`).
 ///
 /// Consecutive LUT ops (`Gamma` & `Sigmoidal`) are fused into 3x 256-byte LUTs while preserving
-/// exact left-to-right ordering around `Saturation` stages.
-#[derive(Debug, Clone)]
+/// exact left-to-right ordering around `Saturation` stages. Results match rio-tiler /
+/// `color-operations` byte for byte.
+///
+/// ```
+/// use cmaps::{ColorFormula, Transparent};
+///
+/// let f = ColorFormula::parse("Gamma RGB 1.5, Saturation 1.2")?;
+/// let one = f.apply([200, 100, 50]);
+///
+/// let mut buf = vec![200, 100, 50, 255, 9, 9, 9, 0];
+/// f.apply_rgba(buf.as_chunks_mut::<4>().0, Transparent::Skip);
+/// assert_eq!(buf[..3], one);
+/// assert_eq!(buf[4..], [9, 9, 9, 0], "alpha-0 pixel left alone");
+/// # Ok::<(), cmaps::ColorFormulaError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
 pub struct ColorFormula {
     stages: Vec<ColorStage>,
 }
 
-fn parse_channels(tok: &str) -> Result<(bool, bool, bool), String> {
-    if tok.is_empty() {
-        return Err("empty channel specifier (expected R, G, B, or combination like RGB)".into());
-    }
-    let (mut r, mut g, mut b) = (false, false, false);
+/// What [`ColorFormula::apply_rgba`] does with fully transparent (alpha `0`) pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Transparent {
+    /// Leave alpha-`0` pixels untouched (they are nodata).
+    Skip,
+    /// Grade every pixel regardless of alpha.
+    Process,
+}
+
+/// A formula that runs as one pass: an optional fused per-channel LUT followed by an optional
+/// LCH saturation factor (see [`ColorFormula::as_single_pass`]). Suited to a GPU shader.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct SinglePass<'a> {
+    /// R, G and B tables, applied first.
+    pub luts: Option<[&'a [u8; 256]; 3]>,
+    /// LCH chroma factor, applied after the tables.
+    pub saturation: Option<f32>,
+}
+
+fn bad_argument(message: impl Into<String>) -> ColorFormulaError {
+    ColorFormulaError::new(ColorFormulaErrorKind::BadArgument, message)
+}
+
+/// Which of R, G, B a channel specifier such as `RGB`, `R` or `13` selects.
+fn parse_channels(tok: &str) -> Result<[bool; 3], ColorFormulaError> {
+    let mut chosen = [false; 3];
     for ch in tok.chars() {
         match ch.to_ascii_uppercase() {
-            'R' | '1' => r = true,
-            'G' | '2' => g = true,
-            'B' | '3' => b = true,
+            'R' | '1' => chosen[0] = true,
+            'G' | '2' => chosen[1] = true,
+            'B' | '3' => chosen[2] = true,
             other => {
-                return Err(format!(
-                    "invalid color_formula channel '{other}' in '{tok}' (expected R, G, B, or 1, 2, 3)"
-                ));
+                let shown: String = tok.chars().take(32).collect();
+                return Err(bad_argument(format!(
+                    "invalid color_formula channel '{other}' in '{shown}' (expected R, G, B, or 1, 2, 3)"
+                )));
             }
         }
     }
-    Ok((r, g, b))
+    Ok(chosen)
+}
+
+/// Parse a numeric argument, naming it in the error.
+fn parse_number(tok: &str, what: &str) -> Result<f64, ColorFormulaError> {
+    tok.parse()
+        .map_err(|_| bad_argument(format!("invalid {what}")))
 }
 
 /// rio-tiler's step for one operation: the byte as a fraction of 255 in double precision
 /// (`to_math_type`), the operation, and back to a byte by truncation (`scale_dtype`).
 fn op_lut(op: impl Fn(f64) -> f64) -> [u8; 256] {
-    let mut lut = [0u8; 256];
-    for (i, out) in lut.iter_mut().enumerate() {
-        *out = (op(i as f64 / 255.0) * 255.0) as u8;
-    }
-    lut
+    std::array::from_fn(|i| (op(i as f64 / 255.0) * 255.0) as u8)
 }
 
-/// Bytes through the LUT stages pending since the last `Saturation`, one table a channel.
-struct Pending {
-    luts: [[u8; 256]; 3],
-    any: bool,
+/// LUT operations seen since the last `Saturation` (or the start), not yet emitted.
+#[allow(clippy::large_enum_variant)] // One short-lived value per parse, on the stack
+enum Pending {
+    /// None: nothing to emit.
+    Identity,
+    /// The composition of the operations so far, one table a channel.
+    Luts([[u8; 256]; 3]),
 }
 
 impl Pending {
-    fn new() -> Self {
-        let mut identity = [0u8; 256];
-        for (i, v) in identity.iter_mut().enumerate() {
-            *v = i as u8;
-        }
-        Self {
-            luts: [identity; 3],
-            any: false,
-        }
-    }
-
     /// One more operation on the chosen channels: its table after the ones before, which is
     /// rio-tiler's byte after byte.
-    fn then(&mut self, channels: (bool, bool, bool), op: &[u8; 256]) {
-        for (lut, chosen) in self
-            .luts
-            .iter_mut()
-            .zip([channels.0, channels.1, channels.2])
-        {
+    fn then(&mut self, channels: [bool; 3], op: &[u8; 256]) {
+        if let Self::Identity = self {
+            *self = Self::Luts([std::array::from_fn(|i| i as u8); 3]);
+        }
+        let Self::Luts(luts) = self else {
+            unreachable!("set just above")
+        };
+        for (lut, chosen) in luts.iter_mut().zip(channels) {
             if chosen {
                 for v in lut.iter_mut() {
                     *v = op[usize::from(*v)];
                 }
             }
         }
-        self.any = true;
     }
 
+    /// Emit the pending tables as one stage, if any, and start over.
     fn flush(&mut self, stages: &mut Vec<ColorStage>) {
-        if self.any {
-            let [r, g, b] = self.luts;
-            stages.push(ColorStage::Lut { r, g, b });
+        if let Self::Luts(luts) = std::mem::replace(self, Self::Identity) {
+            stages.push(ColorStage::Lut(luts));
         }
-        *self = Self::new();
+    }
+}
+
+/// color-operations' `sigmoidal`, term for term: positive contrast raises contrast, negative
+/// lowers it (the inverse curve).
+fn sigmoidal(contrast: f64, bias: f64) -> impl Fn(f64) -> f64 {
+    let (alpha, beta) = (if bias == 0.0 { f64::EPSILON } else { bias }, contrast);
+    move |x: f64| -> f64 {
+        if beta > 0.0 {
+            let numerator =
+                1.0 / (1.0 + (beta * (alpha - x)).exp()) - 1.0 / (1.0 + (beta * alpha).exp());
+            let denominator =
+                1.0 / (1.0 + (beta * (alpha - 1.0)).exp()) - 1.0 / (1.0 + (beta * alpha).exp());
+            numerator / denominator
+        } else {
+            let inner = (x / (1.0 + (beta * alpha - beta).exp()))
+                - (x / (1.0 + (beta * alpha).exp()))
+                + (1.0 / (1.0 + (beta * alpha).exp()));
+            ((beta * alpha) - ((1.0 / inner) - 1.0).ln()) / beta
+        }
     }
 }
 
 impl ColorFormula {
+    /// Longest formula text accepted, in bytes.
+    pub const MAX_LEN: usize = 2048;
+
+    /// Most stages a formula may compile to (each `Saturation` and each run of LUT
+    /// operations between them is one stage).
+    pub const MAX_STAGES: usize = 32;
+
     /// Parse and compile a formula such as `"Gamma RGB 1.5 Sigmoidal RGB 15 0.35 Saturation 1.2"`.
     ///
-    /// Formulas longer than 2048 bytes or compiling to more than 32 stages are rejected.
+    /// Errors, by [`ColorFormulaErrorKind`]: `TooLong` past [`Self::MAX_LEN`] bytes,
+    /// `TooManyStages` past [`Self::MAX_STAGES`] stages, `UnknownOp` for an operation other
+    /// than `Gamma` / `Sigmoidal` / `Saturation`, and `BadArgument` for a missing or invalid
+    /// channel specifier or number. The empty formula is the identity.
     pub fn parse(formula: &str) -> Result<Self, ColorFormulaError> {
-        Self::parse_inner(formula).map_err(ColorFormulaError::new)
-    }
-
-    fn parse_inner(formula: &str) -> Result<Self, String> {
-        const MAX_FORMULA_CHARS: usize = 2048;
-        const MAX_FORMULA_STAGES: usize = 32;
-        if formula.len() > MAX_FORMULA_CHARS {
-            return Err(format!(
-                "color_formula length ({}) exceeds limit ({MAX_FORMULA_CHARS})",
-                formula.len()
+        if formula.len() > Self::MAX_LEN {
+            return Err(ColorFormulaError::new(
+                ColorFormulaErrorKind::TooLong,
+                format!(
+                    "color_formula length ({}) exceeds limit ({})",
+                    formula.len(),
+                    Self::MAX_LEN
+                ),
             ));
         }
-        let tokens: Vec<&str> = formula
+        let mut tokens = formula
             .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|t| !t.is_empty())
-            .collect();
+            .filter(|t| !t.is_empty());
 
         let mut stages = Vec::new();
-        let mut pending = Pending::new();
-
-        let mut idx = 0usize;
-        while idx < tokens.len() {
-            match tokens[idx].to_ascii_lowercase().as_str() {
+        let mut pending = Pending::Identity;
+        while let Some(op) = tokens.next() {
+            let mut args = |n: usize, usage: &str| -> Result<Vec<&str>, ColorFormulaError> {
+                let args: Vec<&str> = tokens.by_ref().take(n).collect();
+                if args.len() == n {
+                    Ok(args)
+                } else {
+                    Err(bad_argument(format!(
+                        "missing arguments (expected `{usage}`)"
+                    )))
+                }
+            };
+            match op.to_ascii_lowercase().as_str() {
                 "gamma" => {
-                    if idx + 2 >= tokens.len() {
-                        return Err("Gamma requires: Gamma <R|G|B|RGB> <value>".into());
-                    }
-                    let channels = parse_channels(tokens[idx + 1])?;
-                    let g: f64 = tokens[idx + 2].parse().map_err(|_| "invalid gamma value")?;
+                    let a = args(2, "Gamma <R|G|B|RGB> <value>")?;
+                    let channels = parse_channels(a[0])?;
+                    let g = parse_number(a[1], "gamma value")?;
                     if !g.is_finite() || g <= 0.0 {
-                        return Err("gamma value must be a finite number > 0".into());
+                        return Err(bad_argument("gamma value must be a finite number > 0"));
                     }
                     // color-operations' `gamma`: `arr ** (1.0 / g)`.
                     let inv_g = 1.0 / g;
                     pending.then(channels, &op_lut(|x| x.powf(inv_g)));
-                    idx += 3;
                 }
                 "sigmoidal" => {
-                    if idx + 3 >= tokens.len() {
-                        return Err(
-                            "Sigmoidal requires: Sigmoidal <R|G|B|RGB> <contrast> <bias>".into(),
-                        );
-                    }
-                    let channels = parse_channels(tokens[idx + 1])?;
-                    let contrast: f64 = tokens[idx + 2]
-                        .parse()
-                        .map_err(|_| "invalid sigmoidal contrast")?;
-                    let bias: f64 = tokens[idx + 3]
-                        .parse()
-                        .map_err(|_| "invalid sigmoidal bias")?;
+                    let a = args(3, "Sigmoidal <R|G|B|RGB> <contrast> <bias>")?;
+                    let channels = parse_channels(a[0])?;
+                    let contrast = parse_number(a[1], "sigmoidal contrast")?;
+                    let bias = parse_number(a[2], "sigmoidal bias")?;
                     if !contrast.is_finite() || !bias.is_finite() {
-                        return Err("sigmoidal contrast and bias must be finite".into());
+                        return Err(bad_argument("sigmoidal contrast and bias must be finite"));
                     }
                     if !(0.0..=1.0).contains(&bias) {
-                        return Err("sigmoidal bias must be in [0, 1]".into());
+                        return Err(bad_argument("sigmoidal bias must be in [0, 1]"));
                     }
-                    idx += 4;
-                    if contrast.abs() < 1e-12 {
-                        continue;
+                    if contrast.abs() >= 1e-12 {
+                        pending.then(channels, &op_lut(sigmoidal(contrast, bias)));
                     }
-                    // color-operations' `sigmoidal`, term for term: positive contrast raises
-                    // contrast, negative lowers it (the inverse curve).
-                    let (alpha, beta) = (if bias == 0.0 { f64::EPSILON } else { bias }, contrast);
-                    let sig = |x: f64| -> f64 {
-                        if beta > 0.0 {
-                            let numerator = 1.0 / (1.0 + (beta * (alpha - x)).exp())
-                                - 1.0 / (1.0 + (beta * alpha).exp());
-                            let denominator = 1.0 / (1.0 + (beta * (alpha - 1.0)).exp())
-                                - 1.0 / (1.0 + (beta * alpha).exp());
-                            numerator / denominator
-                        } else {
-                            let inner = (x / (1.0 + (beta * alpha - beta).exp()))
-                                - (x / (1.0 + (beta * alpha).exp()))
-                                + (1.0 / (1.0 + (beta * alpha).exp()));
-                            ((beta * alpha) - ((1.0 / inner) - 1.0).ln()) / beta
-                        }
-                    };
-                    pending.then(channels, &op_lut(sig));
                 }
                 "saturation" => {
-                    if idx + 1 >= tokens.len() {
-                        return Err("Saturation requires: Saturation <proportion>".into());
-                    }
-                    let sat: f64 = tokens[idx + 1]
-                        .parse()
-                        .map_err(|_| "invalid saturation value")?;
+                    let a = args(1, "Saturation <proportion>")?;
+                    let sat = parse_number(a[0], "saturation value")?;
                     if !sat.is_finite() || sat < 0.0 {
-                        return Err("saturation value must be finite >= 0".into());
+                        return Err(bad_argument("saturation value must be finite >= 0"));
                     }
                     pending.flush(&mut stages);
                     stages.push(ColorStage::Saturation(sat));
-                    idx += 2;
                 }
-                other => return Err(format!("unsupported color_formula op '{other}'")),
+                _ => {
+                    let shown: String = op.chars().take(32).collect();
+                    return Err(ColorFormulaError::new(
+                        ColorFormulaErrorKind::UnknownOp,
+                        format!("unsupported color_formula op '{shown}'"),
+                    ));
+                }
             }
         }
         pending.flush(&mut stages);
-        if stages.len() > MAX_FORMULA_STAGES {
-            return Err(format!(
-                "color_formula has {} stages (max {MAX_FORMULA_STAGES})",
-                stages.len()
+        if stages.len() > Self::MAX_STAGES {
+            return Err(ColorFormulaError::new(
+                ColorFormulaErrorKind::TooManyStages,
+                format!(
+                    "color_formula has {} stages (max {})",
+                    stages.len(),
+                    Self::MAX_STAGES
+                ),
             ));
         }
         Ok(Self { stages })
     }
 
-    /// Extract a single-pass GPU-compatible `(optional RGB LUT, optional LCH saturation)` when the
-    /// formula is representable as an optional fused LUT stage followed by an optional saturation
-    /// stage (e.g. `"Gamma RGB 1.5 Sigmoidal RGB 15 0.35 Saturation 1.2"`). Returns `None` for
-    /// multi-stage formulas with LUT ops *after* a Saturation stage.
-    pub fn as_lut_then_saturation(&self) -> Option<LutThenSaturation<'_>> {
-        match self.stages.as_slice() {
-            [] => Some((None, None)),
-            [ColorStage::Lut { r, g, b }] => Some((Some((r, g, b)), None)),
-            [ColorStage::Saturation(s)] => Some((None, Some(*s as f32))),
-            [ColorStage::Lut { r, g, b }, ColorStage::Saturation(s)] => {
-                Some((Some((r, g, b)), Some(*s as f32)))
-            }
-            _ => None,
+    /// The formula as one pass (an optional fused LUT, then an optional saturation), or `None`
+    /// when LUT operations follow a `Saturation` or there are several saturations.
+    pub fn as_single_pass(&self) -> Option<SinglePass<'_>> {
+        fn luts([r, g, b]: &[[u8; 256]; 3]) -> Option<[&[u8; 256]; 3]> {
+            Some([r, g, b])
         }
+        let (luts, saturation) = match self.stages.as_slice() {
+            [] => (None, None),
+            [ColorStage::Lut(l)] => (luts(l), None),
+            [ColorStage::Saturation(s)] => (None, Some(*s as f32)),
+            [ColorStage::Lut(l), ColorStage::Saturation(s)] => (luts(l), Some(*s as f32)),
+            _ => return None,
+        };
+        Some(SinglePass { luts, saturation })
     }
 
     /// Apply the formula to one RGB pixel.
     #[inline(always)]
-    pub fn apply_rgb(&self, mut r: u8, mut g: u8, mut b: u8) -> (u8, u8, u8) {
+    pub fn apply(&self, rgb: [u8; 3]) -> [u8; 3] {
+        let [mut r, mut g, mut b] = rgb;
         for stage in &self.stages {
             match stage {
-                ColorStage::Lut {
-                    r: lr,
-                    g: lg,
-                    b: lb,
-                } => {
-                    r = lr[r as usize];
-                    g = lg[g as usize];
-                    b = lb[b as usize];
+                ColorStage::Lut([lr, lg, lb]) => {
+                    r = lr[usize::from(r)];
+                    g = lg[usize::from(g)];
+                    b = lb[usize::from(b)];
                 }
                 ColorStage::Saturation(sat) => {
                     // Match `rio-color` LCH saturation: sRGB -> linear RGB -> CIE XYZ (D65) ->
                     // CIE Lab -> scale chroma `(a, b) *= sat` (exact equivalent of `C *= sat` at
                     // constant hue `H`) -> CIE XYZ -> linear RGB -> sRGB.
-                    let (nr, ng, nb) = apply_lch_saturation(r, g, b, *sat);
-                    r = nr;
-                    g = ng;
-                    b = nb;
+                    [r, g, b] = apply_lch_saturation([r, g, b], *sat);
                 }
             }
         }
-        (r, g, b)
+        [r, g, b]
     }
 
-    /// Apply the formula in place to interleaved pixels of `stride` bytes (RGB first).
-    ///
-    /// Each complete pixel gets [`Self::apply_rgb`] on its first three bytes; bytes past the
-    /// first three of a pixel and a trailing partial pixel are left untouched. With `stride == 4`
-    /// pixels whose fourth (alpha) byte is `0` are skipped. `stride < 3` is a no-op.
-    pub fn apply_buffer_in_place(&self, buf: &mut [u8], stride: usize) {
-        if stride < 3 {
+    /// Apply the formula in place to RGB pixels. From a byte buffer use
+    /// `buf.as_chunks_mut::<3>().0` (any trailing partial pixel stays with the caller).
+    pub fn apply_rgb(&self, px: &mut [[u8; 3]]) {
+        if let [ColorStage::Lut([lr, lg, lb])] = self.stages.as_slice() {
+            // Hoisted single-LUT path (the common Gamma / Sigmoidal case).
+            for [r, g, b] in px {
+                *r = lr[usize::from(*r)];
+                *g = lg[usize::from(*g)];
+                *b = lb[usize::from(*b)];
+            }
             return;
         }
-        // Fast hoisted single-LUT path (the common Gamma / Sigmoidal case with no Saturation).
-        if let [
-            ColorStage::Lut {
-                r: lr,
-                g: lg,
-                b: lb,
-            },
-        ] = self.stages.as_slice()
-        {
-            let mut i = 0;
-            while i + stride <= buf.len() {
-                if stride == 4 && buf[i + 3] == 0 {
-                    i += 4;
+        for p in px {
+            *p = self.apply(*p);
+        }
+    }
+
+    /// Apply the formula in place to the colour of RGBA pixels; alpha is never changed.
+    /// From a byte buffer use `buf.as_chunks_mut::<4>().0`.
+    pub fn apply_rgba(&self, px: &mut [[u8; 4]], transparent: Transparent) {
+        let skip = transparent == Transparent::Skip;
+        if let [ColorStage::Lut([lr, lg, lb])] = self.stages.as_slice() {
+            for [r, g, b, a] in px {
+                if skip && *a == 0 {
                     continue;
                 }
-                buf[i] = lr[buf[i] as usize];
-                buf[i + 1] = lg[buf[i + 1] as usize];
-                buf[i + 2] = lb[buf[i + 2] as usize];
-                i += stride;
+                *r = lr[usize::from(*r)];
+                *g = lg[usize::from(*g)];
+                *b = lb[usize::from(*b)];
             }
             return;
         }
-        let mut i = 0;
-        while i + stride <= buf.len() {
-            if stride == 4 && buf[i + 3] == 0 {
-                i += 4;
+        for [r, g, b, a] in px {
+            if skip && *a == 0 {
                 continue;
             }
-            let (r, g, b) = self.apply_rgb(buf[i], buf[i + 1], buf[i + 2]);
-            buf[i] = r;
-            buf[i + 1] = g;
-            buf[i + 2] = b;
-            i += stride;
+            [*r, *g, *b] = self.apply([*r, *g, *b]);
         }
     }
 }
@@ -340,7 +364,7 @@ fn lin_to_byte(c: f64) -> u8 {
 /// and back, in double precision; then rio-tiler's truncation to a byte (`scale_dtype`).
 /// Scaling chroma at constant hue is scaling Lab's `(a, b)`, which is what is done here.
 #[inline(always)]
-fn apply_lch_saturation(r: u8, g: u8, b: u8, sat: f64) -> (u8, u8, u8) {
+fn apply_lch_saturation([r, g, b]: [u8; 3], sat: f64) -> [u8; 3] {
     const DELTA: f64 = 6.0 / 29.0;
     const T0: f64 = DELTA * DELTA * DELTA;
     const BINTERCEPT: f64 = 4.0 / 29.0;
@@ -388,7 +412,7 @@ fn apply_lch_saturation(r: u8, g: u8, b: u8, sat: f64) -> (u8, u8, u8) {
     let rl2 = (x2 * 3.2404542) + (y2 * -1.5371385) + (z2 * -0.4985314);
     let gl2 = (x2 * -0.9692660) + (y2 * 1.8760108) + (z2 * 0.0415560);
     let bl2 = (x2 * 0.0556434) + (y2 * -0.2040259) + (z2 * 1.0572252);
-    (lin_to_byte(rl2), lin_to_byte(gl2), lin_to_byte(bl2))
+    [lin_to_byte(rl2), lin_to_byte(gl2), lin_to_byte(bl2)]
 }
 
 #[cfg(test)]
