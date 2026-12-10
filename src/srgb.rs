@@ -36,7 +36,11 @@ mod tests {
         assert!(t.windows(2).all(|w| w[0] < w[1]), "strictly increasing");
         // Linear toe and power segment boundaries.
         assert_eq!(t[10], (10.0 / 255.0) / 12.92);
-        assert!((t[128] - 0.215_860_500_113_899_26).abs() < 1e-12, "{}", t[128]);
+        assert!(
+            (t[128] - 0.215_860_500_113_899_26).abs() < 1e-12,
+            "{}",
+            t[128]
+        );
         // One table: every call hands back the same allocation.
         assert!(std::ptr::eq(t, srgb_to_linear_f64()));
         // The OKLab path reads the same table (narrowed).
