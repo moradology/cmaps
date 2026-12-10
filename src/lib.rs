@@ -22,6 +22,15 @@
 //! # }
 //! ```
 //!
+//! # `ColormapName::Grayscale` vs `ColormapName::Gray`
+//!
+//! * `"grayscale"` parses to `ColormapName::Grayscale`, the exact `0..=255` identity ramp
+//!   (`[i, i, i, 255]`). It is included in `ColormapName::ALL` (212 entries) and omitted from
+//!   `ColormapName::CATALOG` (the 211 `rio-tiler` ramps).
+//! * `"gray"` and `"grey"` parse to `ColormapName::Gray` (also aliased as `ColormapName::Grey`),
+//!   which is matplotlib's `gray` ramp from `rio-tiler` and differs from the identity by 1 LSB in
+//!   24 entries (for example, index 33 is `[32, 32, 32]`).
+//!
 //! # Cargo features
 //!
 //! * `catalog` (default) — the 211 built-in colormaps (`ColormapName`). Disable it to drop

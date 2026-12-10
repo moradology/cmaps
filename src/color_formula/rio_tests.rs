@@ -1,7 +1,16 @@
 use super::*;
+use std::path::Path;
 
-/// What color-operations makes of each formula, recorded with rio-tiler's own steps.
-const RIO: &str = include_str!("../../tests/data/color_formula_rio.txt");
+/// Load the rio-tiler recording from `tests/data/color_formula_rio.txt`, or return `None` when
+/// the fixture is absent (e.g. inside a published crates.io tarball where `tests/` is excluded).
+fn load_rio_fixture() -> Option<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/color_formula_rio.txt");
+    match std::fs::read_to_string(&path) {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => panic!("failed to read {}: {e}", path.display()),
+    }
+}
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len())
@@ -11,8 +20,8 @@ fn hex(s: &str) -> Vec<u8> {
 }
 
 /// The formulas of one section of the recording, with their R, G and B bytes.
-fn section(name: &str) -> Vec<(String, [Vec<u8>; 3])> {
-    let mut lines = RIO.lines().skip_while(|l| !l.starts_with(name)).skip(1);
+fn section(rio: &str, name: &str) -> Vec<(String, [Vec<u8>; 3])> {
+    let mut lines = rio.lines().skip_while(|l| !l.starts_with(name)).skip(1);
     let mut out = Vec::new();
     for line in lines.by_ref() {
         let Some((formula, rest)) = line.split_once('|') else {
@@ -33,7 +42,10 @@ fn section(name: &str) -> Vec<(String, [Vec<u8>; 3])> {
 
 #[test]
 fn every_byte_goes_where_rio_tiler_puts_it() {
-    let cases = section("lut:");
+    let Some(rio) = load_rio_fixture() else {
+        return;
+    };
+    let cases = section(&rio, "lut:");
     assert_eq!(cases.len(), 9);
     for (formula, [r, g, b]) in cases {
         let f = ColorFormula::parse(&formula).unwrap();
@@ -50,7 +62,10 @@ fn every_byte_goes_where_rio_tiler_puts_it() {
 
 #[test]
 fn saturation_lands_where_rio_tiler_puts_it() {
-    let cases = section("grid:");
+    let Some(rio) = load_rio_fixture() else {
+        return;
+    };
+    let cases = section(&rio, "grid:");
     assert_eq!(cases.len(), 4);
     let levels: Vec<u8> = (0..16).map(|i| (i * 17) as u8).collect();
     for (formula, [r, g, b]) in cases {

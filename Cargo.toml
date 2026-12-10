@@ -11,15 +11,16 @@ keywords = ["colormap", "color", "palette", "raster", "gis"]
 categories = ["graphics", "science", "multimedia::images", "wasm"]
 include = [
     "src/**",
-    "tests/**",
     "examples/**",
-    "scripts/**",
     "LICENSES/**",
     "README.md",
     "LICENSE",
     "NOTICE",
     "PROVENANCE.md",
 ]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
 
 [features]
 default = ["catalog"]

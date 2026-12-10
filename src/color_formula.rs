@@ -70,7 +70,7 @@ fn parse_channels(tok: &str) -> Result<[bool; 3], ColorFormulaError> {
             other => {
                 let shown: String = tok.chars().take(32).collect();
                 return Err(bad_argument(format!(
-                    "invalid color_formula channel '{other}' in '{shown}' (expected R, G, B, or 1, 2, 3)"
+                    "invalid color formula channel '{other}' in '{shown}' (expected R, G, B, or 1, 2, 3)"
                 )));
             }
         }
@@ -165,7 +165,7 @@ impl ColorFormula {
             return Err(ColorFormulaError::new(
                 ColorFormulaErrorKind::TooLong,
                 format!(
-                    "color_formula length ({}) exceeds limit ({})",
+                    "color formula length ({}) exceeds limit ({})",
                     formula.len(),
                     Self::MAX_LEN
                 ),
@@ -228,7 +228,7 @@ impl ColorFormula {
                     let shown: String = op.chars().take(32).collect();
                     return Err(ColorFormulaError::new(
                         ColorFormulaErrorKind::UnknownOp,
-                        format!("unsupported color_formula op '{shown}'"),
+                        format!("unsupported color formula op '{shown}'"),
                     ));
                 }
             }
@@ -238,7 +238,7 @@ impl ColorFormula {
             return Err(ColorFormulaError::new(
                 ColorFormulaErrorKind::TooManyStages,
                 format!(
-                    "color_formula has {} stages (max {})",
+                    "color formula has {} stages (max {})",
                     stages.len(),
                     Self::MAX_STAGES
                 ),

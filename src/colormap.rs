@@ -406,7 +406,7 @@ impl std::str::FromStr for ColormapSpace {
             let shown: String = trimmed.chars().take(64).collect();
             Err(ColormapError::new(
                 ColormapErrorKind::UnknownName,
-                format!("unknown colormap_space '{shown}' (expected srgb or oklab)"),
+                format!("unknown colormap space '{shown}' (expected srgb or oklab)"),
             ))
         }
     }
