@@ -270,6 +270,19 @@ impl CustomColormap {
     }
 }
 
+/// `(x - lo) / (hi - lo)`. Ordinary differences are used when the span is finite (halving
+/// would underflow subnormal spans); otherwise both are halved, which is exact and keeps the
+/// span of extreme finite endpoints (e.g. -1.7e308..1.7e308) from overflowing.
+#[inline]
+fn ratio(x: f64, lo: f64, hi: f64) -> f64 {
+    let span = hi - lo;
+    if span.is_finite() {
+        (x - lo) / span
+    } else {
+        (x * 0.5 - lo * 0.5) / (hi * 0.5 - lo * 0.5)
+    }
+}
+
 /// Blend between the stops enclosing `x` (finite, strictly increasing, non-empty `stops`).
 #[inline]
 fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
@@ -286,9 +299,7 @@ fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
         return stops[0].1;
     }
     let ((k0, c0), (k1, c1)) = (stops[hi - 1], stops[hi]);
-    // Halved so that spans of extreme finite stops (e.g. -1.7e308..1.7e308) cannot overflow;
-    // halving is exact, so the ratio is unchanged.
-    let t = ((x * 0.5 - k0 * 0.5) / (k1 * 0.5 - k0 * 0.5)).clamp(0.0, 1.0) as f32;
+    let t = ratio(x, k0, k1).clamp(0.0, 1.0) as f32;
     let lerp_ch = |a: u8, b: u8| -> u8 {
         (f32::from(a) + t * (f32::from(b) - f32::from(a)))
             .round()
@@ -346,9 +357,7 @@ impl Rescale {
         if self.min == self.max {
             return 0.0;
         }
-        // Halving is exact and keeps `max - min` finite for any finite endpoints.
-        let span = self.max * 0.5 - self.min * 0.5;
-        ((v * 0.5 - self.min * 0.5) / span * 255.0).clamp(0.0, 255.0)
+        (ratio(v, self.min, self.max) * 255.0).clamp(0.0, 255.0)
     }
 
     /// [`Self::to_byte`] truncated to a byte, as rio-tiler casts a rescaled array to `uint8`

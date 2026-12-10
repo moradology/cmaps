@@ -264,3 +264,13 @@ fn colormap_space_parses_and_displays() {
         ColormapErrorKind::UnknownName
     );
 }
+
+#[test]
+fn subnormal_spans_map_endpoints_and_midpoint() {
+    let u = f64::from_bits(1);
+    let r = Rescale::new(0.0, u);
+    assert_eq!(r.to_byte(u), 255.0);
+    assert_eq!(r.to_index(u), 255);
+    let ramp = gray_ramp(0.0, 2.0 * u);
+    assert_eq!(ramp.color_at(u), [128, 128, 128, 255]);
+}
