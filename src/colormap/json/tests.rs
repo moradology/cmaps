@@ -14,7 +14,7 @@ fn kind_of(s: &str, kind: JsonKind) -> ColormapErrorKind {
 #[test]
 fn objects_are_discrete_and_arrays_are_intervals() {
     let json = r##"{"-1":[1,2,3,255],"10":[0,100,0,255],"80":[0,100,200,255],"300":"#ff880080"}"##;
-    let cmap = parse(json, JsonKind::Auto);
+    let cmap = parse(json, JsonKind::Discrete);
     assert_eq!(cmap.color_at(-1.0), [1, 2, 3, 255]);
     assert_eq!(cmap.color_at(10.0), [0, 100, 0, 255]);
     assert_eq!(cmap.color_at(80.0), [0, 100, 200, 255]);
@@ -22,7 +22,7 @@ fn objects_are_discrete_and_arrays_are_intervals() {
     assert_eq!(cmap.color_at(99.0), [0; 4]);
     assert_eq!(cmap.color_at(0.75), [0; 4]);
     assert_eq!(
-        parse(json, JsonKind::Auto),
+        parse(json, JsonKind::Discrete),
         CustomColormap::discrete([
             (-1, [1, 2, 3, 255]),
             (10, [0, 100, 0, 255]),
@@ -70,9 +70,9 @@ fn linear_objects_interpolate_in_the_requested_space() {
 #[test]
 fn empty_documents_are_the_empty_kind() {
     for (text, kind) in [
-        ("{}", JsonKind::Auto),
+        ("{}", JsonKind::Discrete),
         ("{ }", LINEAR),
-        ("[]", JsonKind::Auto),
+        ("[]", JsonKind::Discrete),
     ] {
         assert_eq!(kind_of(text, kind), ColormapErrorKind::Empty, "{text}");
     }
@@ -99,7 +99,7 @@ fn malformed_documents_and_entries_are_rejected() {
         r#"{"0":[127.5,0,0]}"#,
     ] {
         assert_eq!(
-            kind_of(bad, JsonKind::Auto),
+            kind_of(bad, JsonKind::Discrete),
             ColormapErrorKind::InvalidEntry,
             "{bad}"
         );
@@ -111,7 +111,7 @@ fn malformed_documents_and_entries_are_rejected() {
     }
     for bad in ["42", "null", r#""viridis""#, "{", "not json"] {
         assert_eq!(
-            kind_of(bad, JsonKind::Auto),
+            kind_of(bad, JsonKind::Discrete),
             ColormapErrorKind::InvalidJson,
             "{bad}"
         );
@@ -133,7 +133,7 @@ fn malformed_documents_and_entries_are_rejected() {
         );
     }
     assert_eq!(
-        kind_of(r##"{"1.5":"#f00"}"##, JsonKind::Auto),
+        kind_of(r##"{"1.5":"#f00"}"##, JsonKind::Discrete),
         ColormapErrorKind::InvalidEntry,
         "discrete keys are integers"
     );
@@ -145,14 +145,14 @@ fn malformed_documents_and_entries_are_rejected() {
         r#"[[[0,1],"zz"]]"#,
     ] {
         assert_eq!(
-            kind_of(bad, JsonKind::Auto),
+            kind_of(bad, JsonKind::Discrete),
             ColormapErrorKind::InvalidEntry,
             "{bad}"
         );
     }
     // Long keys are shortened in messages.
     let long_key = format!(r#"{{"{}":"zz"}}"#, "k".repeat(5000));
-    let err = CustomColormap::from_json(&long_key, JsonKind::Auto).unwrap_err();
+    let err = CustomColormap::from_json(&long_key, JsonKind::Discrete).unwrap_err();
     assert!(err.message().len() < 300, "{}", err.message().len());
 }
 
@@ -160,7 +160,7 @@ fn malformed_documents_and_entries_are_rejected() {
 fn every_colour_form_parses() {
     let discrete = parse(
         r##"{"1":[10,20,30],"2":"#112233","3":"#11223344","4":"#f0a","5":"#f0a8","6":"0f8","7":[255.0,0.0,128.0],"8":[10.0,20,30.0,255.0]," 9 ":" #010203 "}"##,
-        JsonKind::Auto,
+        JsonKind::Discrete,
     );
     assert_eq!(discrete.color_at(1.0), [10, 20, 30, 255]);
     assert_eq!(discrete.color_at(2.0), [0x11, 0x22, 0x33, 255]);
@@ -177,7 +177,7 @@ fn every_colour_form_parses() {
 fn interval_bounds_keep_f64_sentinels() {
     let interval = parse(
         r##"[[[-1e308,0],"#00f"],[[0,10],[10.0,20.0,30.0]],[[10,1.7976931348623157e308],"#f008"]]"##,
-        JsonKind::Auto,
+        JsonKind::Discrete,
     );
     assert_eq!(interval.color_at(-1e300), [0, 0, 255, 255]);
     assert_eq!(interval.color_at(f64::from(f32::MIN)), [0, 0, 255, 255]);
@@ -192,7 +192,10 @@ fn size_and_entry_limits_are_typed() {
         r#"{{"0":[0,0,0,255]{}}}"#,
         " ".repeat(CustomColormap::MAX_JSON_BYTES)
     );
-    assert_eq!(kind_of(&huge, JsonKind::Auto), ColormapErrorKind::TooLarge);
+    assert_eq!(
+        kind_of(&huge, JsonKind::Discrete),
+        ColormapErrorKind::TooLarge
+    );
 
     let n = CustomColormap::MAX_ENTRIES;
     let object = |count: usize| {
@@ -207,33 +210,33 @@ fn size_and_entry_limits_are_typed() {
             .collect();
         format!("[{}]", body.join(","))
     };
-    for kind in [JsonKind::Auto, LINEAR] {
+    for kind in [JsonKind::Discrete, LINEAR] {
         assert!(CustomColormap::from_json(&object(n), kind).is_ok());
         assert_eq!(
             kind_of(&object(n + 1), kind),
             ColormapErrorKind::TooManyEntries
         );
     }
-    assert!(CustomColormap::from_json(&intervals(n), JsonKind::Auto).is_ok());
+    assert!(CustomColormap::from_json(&intervals(n), JsonKind::Discrete).is_ok());
     assert_eq!(
-        kind_of(&intervals(n + 1), JsonKind::Auto),
+        kind_of(&intervals(n + 1), JsonKind::Discrete),
         ColormapErrorKind::TooManyEntries
     );
 
     // Pre-decoded JSON goes through the same entry cap.
     let val: serde_json::Value = serde_json::from_str(&intervals(n + 1)).unwrap();
-    let err = CustomColormap::from_json_value(&val, JsonKind::Auto).unwrap_err();
+    let err = CustomColormap::from_json_value(&val, JsonKind::Discrete).unwrap_err();
     assert_eq!(err.kind(), ColormapErrorKind::TooManyEntries);
 }
 
 #[test]
 fn a_byte_keyed_document_is_a_byte_lut() {
-    let cmap = parse(r##"{"0":"#000","255":"#fff"}"##, JsonKind::Auto);
+    let cmap = parse(r##"{"0":"#000","255":"#fff"}"##, JsonKind::Discrete);
     let lut = cmap.as_byte_lut().expect("keys within 0..=255");
     assert_eq!(lut.rgba(255), [255; 4]);
     assert_eq!(lut.rgba(128), [0; 4]);
     assert!(
-        parse(r##"{"256":"#fff"}"##, JsonKind::Auto)
+        parse(r##"{"256":"#fff"}"##, JsonKind::Discrete)
             .as_byte_lut()
             .is_none()
     );

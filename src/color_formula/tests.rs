@@ -110,3 +110,60 @@ fn single_pass_declines_saturation_that_overflows_f32() {
     let f = ColorFormula::parse("Saturation 1.5").unwrap();
     assert_eq!(f.as_single_pass().unwrap().saturation, Some(1.5));
 }
+
+#[test]
+fn from_str_default_and_programmatic_constructors_match_parse() {
+    let id = ColorFormula::default();
+    assert!(id.is_identity());
+    assert_eq!(id, ColorFormula::identity());
+    assert_eq!(id, "".parse::<ColorFormula>().unwrap());
+
+    let parsed: ColorFormula = "Gamma RGB 1.5 Sigmoidal R 10 0.35 Saturation 1.2"
+        .parse()
+        .unwrap();
+    assert!(!parsed.is_identity());
+    let built = ColorFormula::gamma([true, true, true], 1.5)
+        .unwrap()
+        .then(ColorFormula::sigmoidal([true, false, false], 10.0, 0.35).unwrap())
+        .unwrap()
+        .then(ColorFormula::saturation(1.2).unwrap())
+        .unwrap();
+    assert_eq!(built, parsed);
+    assert!(built.as_single_pass().is_some());
+
+    // No-op / empty channels produce identity.
+    assert!(ColorFormula::gamma([false; 3], 1.5).unwrap().is_identity());
+    assert!(
+        ColorFormula::sigmoidal([true; 3], 0.0, 0.5)
+            .unwrap()
+            .is_identity()
+    );
+
+    // Invalid programmatic arguments return BadArgument.
+    assert_eq!(
+        ColorFormula::gamma([true; 3], 0.0).unwrap_err().kind(),
+        ColorFormulaErrorKind::BadArgument
+    );
+    assert_eq!(
+        ColorFormula::sigmoidal([true; 3], 5.0, 1.5)
+            .unwrap_err()
+            .kind(),
+        ColorFormulaErrorKind::BadArgument
+    );
+    assert_eq!(
+        ColorFormula::saturation(-0.1).unwrap_err().kind(),
+        ColorFormulaErrorKind::BadArgument
+    );
+
+    // Stage limit enforced on `then`.
+    let mut acc = ColorFormula::identity();
+    for _ in 0..ColorFormula::MAX_STAGES {
+        acc = acc.then(ColorFormula::saturation(1.0).unwrap()).unwrap();
+    }
+    assert_eq!(
+        acc.then(ColorFormula::saturation(1.0).unwrap())
+            .unwrap_err()
+            .kind(),
+        ColorFormulaErrorKind::TooManyStages
+    );
+}

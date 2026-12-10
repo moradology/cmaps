@@ -82,8 +82,8 @@ fn linear_sorts_dedups_and_returns_exact_colors_at_stops() {
             [
                 (10.0, [255, 0, 0, 255]),
                 (-5.0, [0, 0, 255, 255]),
-                (3.5, [0, 255, 0, 128]),
-                (3.5, [9, 9, 9, 9]), // a repeated key: first wins
+                (3.5, [9, 9, 9, 9]),
+                (3.5, [0, 255, 0, 128]), // a repeated key: last wins
             ],
             space,
         )
@@ -278,11 +278,16 @@ fn rescale_maps_onto_bytes_in_f64() {
 fn colormap_space_parses_and_displays() {
     for space in [ColormapSpace::Srgb, ColormapSpace::Oklab] {
         assert_eq!(space.to_string().parse(), Ok(space));
+        assert_eq!(ColormapSpace::parse(space.as_str()), Ok(space));
+        assert_eq!(space.as_ref(), space.as_str());
     }
     assert_eq!(" OKLab ".parse(), Ok(ColormapSpace::Oklab));
-    assert_eq!(
-        "lab".parse::<ColormapSpace>().unwrap_err().kind(),
-        ColormapErrorKind::UnknownName
+    let err = "lab".parse::<ColormapSpace>().unwrap_err();
+    assert_eq!(err.kind(), ColormapErrorKind::UnknownName);
+    assert!(
+        err.message().contains("colormap space"),
+        "expected human-readable error, got: {}",
+        err.message()
     );
 }
 
@@ -297,7 +302,7 @@ fn subnormal_spans_map_endpoints_and_midpoint() {
 }
 
 #[test]
-fn signed_zero_keys_keep_first_stop() {
+fn signed_zero_keys_keep_last_stop() {
     let red = [255, 0, 0, 255];
     let blue = [0, 0, 255, 255];
     let cmap = CustomColormap::linear(
@@ -305,6 +310,60 @@ fn signed_zero_keys_keep_first_stop() {
         ColormapSpace::Srgb,
     )
     .unwrap();
-    assert_eq!(cmap.color_at(0.0), red);
-    assert_eq!(cmap.color_at(-0.0), red);
+    assert_eq!(cmap.color_at(0.0), blue);
+    assert_eq!(cmap.color_at(-0.0), blue);
+}
+
+#[test]
+fn color_at_rescaled_and_batch_apply_match_scalar_lookups() {
+    let rescale = Rescale::new(0.0, 1000.0);
+    let values = [
+        -10.0f32,
+        0.0,
+        5.0,
+        5.5,
+        127.0,
+        255.0,
+        300.0,
+        500.0,
+        1000.0,
+        1500.0,
+        f32::NAN,
+        f32::INFINITY,
+    ];
+    let maps = [
+        CustomColormap::discrete([(0, BLACK), (127, [1, 2, 3, 255]), (255, WHITE)]).unwrap(),
+        CustomColormap::discrete([(-10, [9, 8, 7, 255]), (127, [1, 2, 3, 255]), (300, WHITE)])
+            .unwrap(),
+        CustomColormap::linear([(0.0, BLACK), (255.0, WHITE)], ColormapSpace::Srgb).unwrap(),
+        CustomColormap::linear(
+            [(0.0, [0, 0, 255, 255]), (255.0, [255, 255, 0, 255])],
+            ColormapSpace::Oklab,
+        )
+        .unwrap(),
+        CustomColormap::intervals([(0.0, 128.0, BLACK), (128.0, 256.0, WHITE)]).unwrap(),
+    ];
+
+    for cmap in &maps {
+        assert_eq!(cmap.view(), cmap.view());
+        let mut out = vec![[0u8; 4]; values.len()];
+        cmap.apply_f32(&values, &mut out);
+        for (&v, &got) in values.iter().zip(&out) {
+            assert_eq!(got, cmap.color_at(f64::from(v)), "apply_f32({v})");
+        }
+
+        let mut out_rescaled = vec![[0u8; 4]; values.len()];
+        cmap.apply_f32_rescaled(&values, rescale, &mut out_rescaled);
+        for (&v, &got) in values.iter().zip(&out_rescaled) {
+            let expected = cmap.color_at_rescaled(f64::from(v), rescale);
+            assert_eq!(got, expected, "apply_f32_rescaled({v})");
+            let via_scalar = match cmap.view() {
+                ColormapView::Discrete { .. } => {
+                    cmap.color_at(f64::from(rescale.to_index(f64::from(v))))
+                }
+                _ => cmap.color_at(rescale.to_byte(f64::from(v))),
+            };
+            assert_eq!(expected, via_scalar, "color_at_rescaled({v})");
+        }
+    }
 }

@@ -16,7 +16,9 @@ use std::sync::OnceLock;
 /// table[7] = [1, 2, 3];
 /// let lut = ColormapLut::from_rgb(&table);
 /// assert_eq!(lut.rgba(7), [1, 2, 3, 255]);
+/// assert_eq!(lut.rgb_at(7), [1, 2, 3]);
 /// assert_eq!(lut.rgb()[7], [1, 2, 3]);
+/// assert_eq!(lut.rgba_table()[7], [1, 2, 3, 255]);
 /// assert_eq!(lut.rgba_u32()[7], u32::from_le_bytes([1, 2, 3, 255]));
 /// ```
 #[repr(align(64))]
@@ -25,6 +27,8 @@ pub struct ColormapLut {
     rgba_u32: [u32; 256],
     /// RGB8 per entry, matching the first three bytes of `rgba_u32`.
     rgb: [[u8; 3]; 256],
+    /// Unpacked RGBA8 table derived from `rgba_u32`, initialized lazily on first request.
+    rgba: OnceLock<Box<[[u8; 4]; 256]>>,
     /// Indexed-PNG palette derived from `rgb`, initialized lazily on first request.
     nodata: OnceLock<Box<NodataPalette>>,
 }
@@ -34,6 +38,7 @@ impl Clone for ColormapLut {
         Self {
             rgba_u32: self.rgba_u32,
             rgb: self.rgb,
+            rgba: OnceLock::new(),
             nodata: OnceLock::new(),
         }
     }
@@ -65,6 +70,7 @@ impl ColormapLut {
         Self {
             rgba_u32,
             rgb,
+            rgba: OnceLock::new(),
             nodata: OnceLock::new(),
         }
     }
@@ -74,6 +80,7 @@ impl ColormapLut {
         Self {
             rgba_u32: table.map(|[r, g, b]| u32::from_le_bytes([r, g, b, 255])),
             rgb: *table,
+            rgba: OnceLock::new(),
             nodata: OnceLock::new(),
         }
     }
@@ -83,6 +90,13 @@ impl ColormapLut {
     #[inline(always)]
     pub fn rgba_u32(&self) -> &[u32; 256] {
         &self.rgba_u32
+    }
+
+    /// Unpacked RGBA8 entries, initialized lazily on first call.
+    #[inline]
+    pub fn rgba_table(&self) -> &[[u8; 4]; 256] {
+        self.rgba
+            .get_or_init(|| Box::new(self.rgba_u32.map(u32::to_le_bytes)))
     }
 
     /// RGB8 entries (the first three bytes of each [`Self::rgba_u32`] entry).
@@ -95,6 +109,52 @@ impl ColormapLut {
     #[inline(always)]
     pub fn rgba(&self, i: u8) -> [u8; 4] {
         self.rgba_u32[usize::from(i)].to_le_bytes()
+    }
+
+    /// The RGB8 entry for byte `i`.
+    #[inline(always)]
+    pub fn rgb_at(&self, i: u8) -> [u8; 3] {
+        self.rgb[usize::from(i)]
+    }
+
+    /// Map each byte in `src` to its RGBA8 colour in `dst`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `src.len() != dst.len()`.
+    #[inline]
+    pub fn apply_u8_to_rgba(&self, src: &[u8], dst: &mut [[u8; 4]]) {
+        assert_eq!(
+            src.len(),
+            dst.len(),
+            "src length ({}) must equal dst length ({})",
+            src.len(),
+            dst.len()
+        );
+        let table = &self.rgba_u32;
+        for (&v, out) in src.iter().zip(dst.iter_mut()) {
+            *out = table[usize::from(v)].to_le_bytes();
+        }
+    }
+
+    /// Map each byte in `src` to its RGB8 colour in `dst`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `src.len() != dst.len()`.
+    #[inline]
+    pub fn apply_u8_to_rgb(&self, src: &[u8], dst: &mut [[u8; 3]]) {
+        assert_eq!(
+            src.len(),
+            dst.len(),
+            "src length ({}) must equal dst length ({})",
+            src.len(),
+            dst.len()
+        );
+        let table = &self.rgb;
+        for (&v, out) in src.iter().zip(dst.iter_mut()) {
+            *out = table[usize::from(v)];
+        }
     }
 
     /// The indexed-PNG palette of this LUT with a transparent nodata entry, computed lazily on
@@ -203,8 +263,17 @@ mod tests {
         for i in 0..=255u8 {
             let [r, g, b, a] = table[usize::from(i)];
             assert_eq!(lut.rgba(i), [r, g, b, a]);
+            assert_eq!(lut.rgba_table()[usize::from(i)], [r, g, b, a]);
             assert_eq!(lut.rgb()[usize::from(i)], [r, g, b]);
+            assert_eq!(lut.rgb_at(i), [r, g, b]);
         }
+        let src: Vec<u8> = (0..=255u8).collect();
+        let mut rgba_out = vec![[0u8; 4]; 256];
+        let mut rgb_out = vec![[0u8; 3]; 256];
+        lut.apply_u8_to_rgba(&src, &mut rgba_out);
+        lut.apply_u8_to_rgb(&src, &mut rgb_out);
+        assert_eq!(rgba_out.as_slice(), lut.rgba_table().as_slice());
+        assert_eq!(rgb_out.as_slice(), lut.rgb().as_slice());
         assert_eq!(
             lut.nodata_palette(),
             &NodataPalette::from_rgb(lut.rgb()),
@@ -222,8 +291,9 @@ mod tests {
         let table: [[u8; 3]; 256] = std::array::from_fn(|i| [i as u8, 255 - i as u8, 42]);
         let a = ColormapLut::from_rgb(&table);
         let b = a.clone();
-        // Touch nodata_palette on `a` only; `a == b` must still hold.
+        // Touch lazy caches on `a` only; `a == b` must still hold.
         let _ = a.nodata_palette();
+        let _ = a.rgba_table();
         assert_eq!(a, b);
     }
 }

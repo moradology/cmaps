@@ -25,10 +25,10 @@ mod json;
 /// assert_eq!(ramp.color_at(0.0), [0, 0, 255, 255]);
 /// assert_eq!(ramp.color_at(500.0), [128, 0, 128, 255]);
 ///
-/// // Rescaled lookup: the caller maps values into 0..=255 first.
+/// // Rescaled lookup: map raw values into 0..=255 and look up in one call.
 /// let classes = CustomColormap::discrete([(0, [0, 0, 0, 255]), (255, [255, 255, 255, 255])])?;
 /// let rescale = Rescale::new(0.0, 4000.0);
-/// assert_eq!(classes.color_at(f64::from(rescale.to_index(4000.0))), [255; 4]);
+/// assert_eq!(classes.color_at_rescaled(4000.0, rescale), [255; 4]);
 /// # Ok::<(), cmaps::ColormapError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -64,7 +64,7 @@ enum Interp {
 
 /// Read-only view of a [`CustomColormap`]'s representation, for callers that specialise on
 /// the kind of map (for example uploading a discrete map's table to a GPU).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum ColormapView<'a> {
     /// Exact class lookup.
@@ -152,8 +152,8 @@ impl CustomColormap {
     }
 
     /// Linear ramp through `(key, rgba)` stops, blended in `space`. Stops are sorted; when a
-    /// key repeats, the first stop wins. Keys below the first stop take its colour, keys above
-    /// the last take the last one's.
+    /// key repeats, the last stop wins (matching [`Self::discrete`] and [`Self::intervals`]).
+    /// Keys below the first stop take its colour, keys above the last take the last one's.
     ///
     /// Errors: [`ColormapErrorKind::Empty`] for no stops, [`ColormapErrorKind::TooManyEntries`]
     /// for more than [`Self::MAX_ENTRIES`] (counted before de-duplication), and
@@ -174,7 +174,16 @@ impl CustomColormap {
             *k += 0.0;
         }
         stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-        stops.dedup_by(|later, earlier| later.0 == earlier.0);
+        // Stable sort preserves input order for equal keys; overwrite `earlier` so the last stop
+        // wins, consistent with `discrete` and `intervals`.
+        stops.dedup_by(|later, earlier| {
+            if later.0 == earlier.0 {
+                *earlier = *later;
+                true
+            } else {
+                false
+            }
+        });
         let interp = match space {
             ColormapSpace::Srgb => Interp::Srgb,
             ColormapSpace::Oklab => Interp::Oklab(
@@ -221,31 +230,133 @@ impl CustomColormap {
     /// The colour for `key`.
     ///
     /// * Discrete: exact match on an integral key; fractional and NaN keys, and keys without
-    ///   a class, are transparent black. For a rescaled lookup pass the truncated byte,
-    ///   `f64::from(rescale.to_index(v))`, as rio-tiler does.
+    ///   a class, are transparent black. For a rescaled lookup prefer [`Self::color_at_rescaled`].
     /// * Linear: blended between the enclosing stops, clamped to the end colours.
     /// * Intervals: the last span with `min <= key < max`, else transparent black.
     #[inline]
     pub fn color_at(&self, key: f64) -> [u8; 4] {
         match &self.repr {
-            Repr::Discrete { dense, sparse } => {
-                const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0; // 2^63
-                // Also rejects NaN.
-                if !(-I64_LIMIT..I64_LIMIT).contains(&key) || key.fract() != 0.0 {
-                    return [0; 4];
-                }
-                let k = key as i64;
-                match u8::try_from(k) {
-                    Ok(byte) => dense.rgba(byte),
-                    Err(_) => sparse.get(&k).copied().unwrap_or([0; 4]),
+            Repr::Discrete { dense, sparse } => discrete_lookup(dense, sparse, key),
+            Repr::Linear { stops, interp } => lerp_stops(stops, interp, key),
+            Repr::Intervals(spans) => interval_lookup(spans, key),
+        }
+    }
+
+    /// Look up `v` after rescaling it into `0..=255` with `rescale`.
+    ///
+    /// * Discrete: indexes the dense `0..=255` table directly with `rescale.to_index(v)`
+    ///   (matching rio-tiler's `uint8` truncation without a `u8 -> f64 -> i64 -> u8` round-trip).
+    /// * Linear / Intervals: evaluates [`Self::color_at`] at `rescale.to_byte(v)`.
+    #[inline]
+    pub fn color_at_rescaled(&self, v: f64, rescale: Rescale) -> [u8; 4] {
+        match &self.repr {
+            Repr::Discrete { dense, .. } => dense.rgba(rescale.to_index(v)),
+            Repr::Linear { stops, interp } => lerp_stops(stops, interp, rescale.to_byte(v)),
+            Repr::Intervals(spans) => interval_lookup(spans, rescale.to_byte(v)),
+        }
+    }
+
+    /// Apply this colormap to a slice of `f32` values into `dst`, hoisting representation
+    /// dispatch outside the pixel loop.
+    ///
+    /// Every element produces the same RGBA8 colour as `self.color_at(f64::from(v))`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `src.len() != dst.len()`.
+    pub fn apply_f32(&self, src: &[f32], dst: &mut [[u8; 4]]) {
+        assert_eq!(
+            src.len(),
+            dst.len(),
+            "src length ({}) must equal dst length ({})",
+            src.len(),
+            dst.len()
+        );
+        match &self.repr {
+            Repr::Discrete { dense, sparse } if sparse.is_empty() => {
+                let table = dense.rgba_u32();
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    let k = f64::from(v);
+                    *out = if (0.0..=255.0).contains(&k) && k.fract() == 0.0 {
+                        table[k as usize].to_le_bytes()
+                    } else {
+                        [0; 4]
+                    };
                 }
             }
-            Repr::Linear { stops, interp } => lerp_stops(stops, interp, key),
-            Repr::Intervals(spans) => spans
-                .iter()
-                .rev()
-                .find(|&&(lo, hi, _)| key >= lo && key < hi)
-                .map_or([0; 4], |&(_, _, rgba)| rgba),
+            Repr::Discrete { dense, sparse } => {
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = discrete_lookup(dense, sparse, f64::from(v));
+                }
+            }
+            Repr::Linear {
+                stops,
+                interp: Interp::Srgb,
+            } => {
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = lerp_stops_srgb(stops, f64::from(v));
+                }
+            }
+            Repr::Linear {
+                stops,
+                interp: Interp::Oklab(lab),
+            } => {
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = lerp_stops_oklab(stops, lab, f64::from(v));
+                }
+            }
+            Repr::Intervals(spans) => {
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = interval_lookup(spans, f64::from(v));
+                }
+            }
+        }
+    }
+
+    /// Apply this colormap with `rescale` to a slice of `f32` values into `dst`, hoisting
+    /// representation dispatch outside the pixel loop.
+    ///
+    /// Every element produces the same RGBA8 colour as `self.color_at_rescaled(f64::from(v), rescale)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `src.len() != dst.len()`.
+    pub fn apply_f32_rescaled(&self, src: &[f32], rescale: Rescale, dst: &mut [[u8; 4]]) {
+        assert_eq!(
+            src.len(),
+            dst.len(),
+            "src length ({}) must equal dst length ({})",
+            src.len(),
+            dst.len()
+        );
+        match &self.repr {
+            Repr::Discrete { dense, .. } => {
+                let table = dense.rgba_u32();
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = table[usize::from(rescale.to_index(f64::from(v)))].to_le_bytes();
+                }
+            }
+            Repr::Linear {
+                stops,
+                interp: Interp::Srgb,
+            } => {
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = lerp_stops_srgb(stops, rescale.to_byte(f64::from(v)));
+                }
+            }
+            Repr::Linear {
+                stops,
+                interp: Interp::Oklab(lab),
+            } => {
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = lerp_stops_oklab(stops, lab, rescale.to_byte(f64::from(v)));
+                }
+            }
+            Repr::Intervals(spans) => {
+                for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                    *out = interval_lookup(spans, rescale.to_byte(f64::from(v)));
+                }
+            }
         }
     }
 
@@ -276,6 +387,29 @@ impl CustomColormap {
     }
 }
 
+#[inline]
+fn discrete_lookup(dense: &ColormapLut, sparse: &HashMap<i64, [u8; 4]>, key: f64) -> [u8; 4] {
+    const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0; // 2^63
+    // Also rejects NaN.
+    if !(-I64_LIMIT..I64_LIMIT).contains(&key) || key.fract() != 0.0 {
+        return [0; 4];
+    }
+    let k = key as i64;
+    match u8::try_from(k) {
+        Ok(byte) => dense.rgba(byte),
+        Err(_) => sparse.get(&k).copied().unwrap_or([0; 4]),
+    }
+}
+
+#[inline]
+fn interval_lookup(spans: &[(f64, f64, [u8; 4])], key: f64) -> [u8; 4] {
+    spans
+        .iter()
+        .rev()
+        .find(|&&(lo, hi, _)| key >= lo && key < hi)
+        .map_or([0; 4], |&(_, _, rgba)| rgba)
+}
+
 /// `(x - lo) / (hi - lo)`. Ordinary differences are used when the span is finite (halving
 /// would underflow subnormal spans); otherwise both are halved, which is exact and keeps the
 /// span of extreme finite endpoints (e.g. -1.7e308..1.7e308) from overflowing.
@@ -289,9 +423,16 @@ fn ratio(x: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
-/// Blend between the stops enclosing `x` (finite, strictly increasing, non-empty `stops`).
+#[inline(always)]
+fn lerp_ch(a: u8, b: u8, t: f32) -> u8 {
+    (f32::from(a) + t * (f32::from(b) - f32::from(a)))
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+/// Blend between the stops enclosing `x` in sRGB.
 #[inline]
-fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
+fn lerp_stops_srgb(stops: &[(f64, [u8; 4])], x: f64) -> [u8; 4] {
     let last = stops.len() - 1;
     if x <= stops[0].0 {
         return stops[0].1;
@@ -306,19 +447,37 @@ fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
     }
     let ((k0, c0), (k1, c1)) = (stops[hi - 1], stops[hi]);
     let t = ratio(x, k0, k1).clamp(0.0, 1.0) as f32;
-    let lerp_ch = |a: u8, b: u8| -> u8 {
-        (f32::from(a) + t * (f32::from(b) - f32::from(a)))
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
+    std::array::from_fn(|ch| lerp_ch(c0[ch], c1[ch], t))
+}
+
+/// Blend between the stops enclosing `x` in OKLab.
+#[inline]
+fn lerp_stops_oklab(stops: &[(f64, [u8; 4])], lab: &[[f32; 3]], x: f64) -> [u8; 4] {
+    let last = stops.len() - 1;
+    if x <= stops[0].0 {
+        return stops[0].1;
+    }
+    if x >= stops[last].0 {
+        return stops[last].1;
+    }
+    let hi = stops.partition_point(|&(k, _)| k < x);
+    if hi == 0 {
+        // Only reachable for NaN `x`.
+        return stops[0].1;
+    }
+    let ((k0, c0), (k1, c1)) = (stops[hi - 1], stops[hi]);
+    let t = ratio(x, k0, k1).clamp(0.0, 1.0) as f32;
+    let (p, q) = (lab[hi - 1], lab[hi]);
+    let [r, g, b] = crate::oklab::oklab_to_srgb(std::array::from_fn(|k| p[k] + t * (q[k] - p[k])));
+    [r, g, b, lerp_ch(c0[3], c1[3], t)]
+}
+
+/// Blend between the stops enclosing `x` (finite, strictly increasing, non-empty `stops`).
+#[inline]
+fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
     match interp {
-        Interp::Srgb => std::array::from_fn(|ch| lerp_ch(c0[ch], c1[ch])),
-        Interp::Oklab(lab) => {
-            let (p, q) = (lab[hi - 1], lab[hi]);
-            let [r, g, b] =
-                crate::oklab::oklab_to_srgb(std::array::from_fn(|k| p[k] + t * (q[k] - p[k])));
-            [r, g, b, lerp_ch(c0[3], c1[3])]
-        }
+        Interp::Srgb => lerp_stops_srgb(stops, x),
+        Interp::Oklab(lab) => lerp_stops_oklab(stops, lab, x),
     }
 }
 
@@ -433,12 +592,33 @@ pub enum ColormapSpace {
     Oklab,
 }
 
-impl std::fmt::Display for ColormapSpace {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
+impl ColormapSpace {
+    /// Canonical lowercase name (`"srgb"` or `"oklab"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
             Self::Srgb => "srgb",
             Self::Oklab => "oklab",
-        })
+        }
+    }
+
+    /// Parse a colormap space name (convenience wrapper over [`std::str::FromStr`]).
+    #[inline]
+    pub fn parse(s: &str) -> Result<Self, ColormapError> {
+        s.parse()
+    }
+}
+
+impl AsRef<str> for ColormapSpace {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::fmt::Display for ColormapSpace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

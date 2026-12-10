@@ -16,22 +16,28 @@ macro_rules! catalog {
         /// catalog colormaps (matplotlib, cmocean, ColorBrewer and rio-tiler's own ramps,
         /// each with its `_r` reversed variant where upstream has one).
         ///
-        /// Parse with [`str::parse`] (trims whitespace, case-insensitive, accepts the aliases
-        /// `grey` = `gray` and `ndvi` = `rdylgn`), then call [`ColormapName::lut`]. Every variant
-        /// round-trips: `name.as_str().parse() == Ok(name)`.
+        /// Parse with [`str::parse`] or [`ColormapName::parse`] (trims whitespace,
+        /// case-insensitive, accepts the aliases `grey` = `gray` and `ndvi` = `rdylgn`), then
+        /// call [`ColormapName::lut`]. Every variant round-trips:
+        /// `name.as_str().parse() == Ok(name)`.
+        ///
+        /// Ordering matches [`ColormapName::ALL`]: [`ColormapName::Grayscale`] first, followed
+        /// by [`ColormapName::CATALOG`] in sorted canonical name order.
         ///
         /// ```
         /// use cmaps::ColormapName;
         ///
         /// let name: ColormapName = " Viridis ".parse().unwrap();
         /// assert_eq!(name, ColormapName::Viridis);
+        /// assert_eq!(ColormapName::parse("viridis"), Ok(ColormapName::Viridis));
         /// assert_eq!(name.as_str(), "viridis");
         /// assert_eq!("grayscale".parse(), Ok(ColormapName::Grayscale));
         /// assert_eq!("ndvi".parse(), Ok(ColormapName::Rdylgn));
+        /// assert_eq!(ColormapName::Grey, ColormapName::Gray);
         /// ```
         #[non_exhaustive]
         #[repr(u8)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum ColormapName {
             /// `grayscale`: the identity `0..=255` ramp, used to draw a single band without a
             /// colormap. Distinct from matplotlib's [`ColormapName::Gray`], which differs by 1
@@ -47,8 +53,12 @@ macro_rules! catalog {
         const CATALOG_NAMES: &[&str] = &[$($name,)*];
 
         impl ColormapName {
-            /// Every colormap, [`ColormapName::Grayscale`] first and then the catalog in name
-            /// order (212 entries).
+            /// The 211 `rio-tiler` catalog colormaps in sorted canonical name order (every
+            /// variant except [`ColormapName::Grayscale`]).
+            pub const CATALOG: &'static [Self] = &[$(Self::$variant,)*];
+
+            /// Every colormap, [`ColormapName::Grayscale`] first and then [`Self::CATALOG`]
+            /// (212 entries).
             pub const ALL: &'static [Self] = &[Self::Grayscale, $(Self::$variant,)*];
         }
     };
@@ -285,9 +295,19 @@ const fn identity_grayscale_rgb() -> [[u8; 3]; 256] {
 }
 
 impl ColormapName {
+    /// Alias of [`ColormapName::Gray`] (British spelling `grey`).
+    #[allow(non_upper_case_globals)]
+    pub const Grey: Self = Self::Gray;
+
     /// Alias of [`ColormapName::Rdylgn`] (TiTiler's `ndvi` spelling).
     #[allow(non_upper_case_globals)]
     pub const Ndvi: Self = Self::Rdylgn;
+
+    /// Parse a colormap name (convenience wrapper over [`std::str::FromStr`]).
+    #[inline]
+    pub fn parse(s: &str) -> Result<Self, ColormapError> {
+        s.parse()
+    }
 
     /// Canonical lowercase name (`"grayscale"` for [`ColormapName::Grayscale`]).
     #[inline]
@@ -322,7 +342,14 @@ impl ColormapName {
         CATALOG_NAMES
             .binary_search(&lower.as_str())
             .ok()
-            .map(|i| Self::ALL[i + 1])
+            .map(|i| Self::CATALOG[i])
+    }
+}
+
+impl AsRef<str> for ColormapName {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
     }
 }
 

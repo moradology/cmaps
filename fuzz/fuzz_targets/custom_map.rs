@@ -144,7 +144,7 @@ fn check_invariants(cmap: &CustomColormap) {
 }
 
 fn fuzz_json(text: &str, linear: Option<&Space>, probes: &[f64], (min, max): (f64, f64)) {
-    let kind = linear.map_or(JsonKind::Auto, |s| JsonKind::Linear(s.into()));
+    let kind = linear.map_or(JsonKind::Discrete, |s| JsonKind::Linear(s.into()));
     let parsed = CustomColormap::from_json(text, kind);
     if text.len() > CustomColormap::MAX_JSON_BYTES {
         let err = parsed.expect_err("oversized JSON must be rejected");
@@ -165,6 +165,12 @@ fn fuzz_json(text: &str, linear: Option<&Space>, probes: &[f64], (min, max): (f6
     for &v in probes.iter().take(64) {
         let _ = cmap.color_at(rescale.to_byte(v));
         let _ = cmap.color_at(f64::from(rescale.to_index(v)));
+        let rescaled = cmap.color_at_rescaled(v, rescale);
+        let via_scalar = match cmap.view() {
+            ColormapView::Discrete { .. } => cmap.color_at(f64::from(rescale.to_index(v))),
+            _ => cmap.color_at(rescale.to_byte(v)),
+        };
+        assert_eq!(rescaled, via_scalar);
         let byte = rescale.to_byte(v);
         assert!(byte.is_nan() || (0.0..=255.0).contains(&byte));
         if let ColormapView::Linear { stops, space } = cmap.view() {

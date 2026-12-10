@@ -50,7 +50,7 @@ fn cases(kind: &str) -> Vec<Vec<&'static str>> {
 #[test]
 fn every_named_colormap_matches_apply_cmap_on_all_256_indices() {
     let named = cases("named");
-    assert_eq!(named.len(), ColormapName::ALL.len() - 1, "catalog size");
+    assert_eq!(named.len(), ColormapName::CATALOG.len(), "catalog size");
     for case in named {
         let name: ColormapName = case[0].parse().unwrap();
         let want = rgba_list(case[1]);

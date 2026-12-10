@@ -21,7 +21,7 @@ enum ColorStage {
 /// ```
 /// use cmaps::{ColorFormula, Transparent};
 ///
-/// let f = ColorFormula::parse("Gamma RGB 1.5, Saturation 1.2")?;
+/// let f: ColorFormula = "Gamma RGB 1.5, Saturation 1.2".parse()?;
 /// let one = f.apply([200, 100, 50]);
 ///
 /// let mut buf = vec![200, 100, 50, 255, 9, 9, 9, 0];
@@ -30,7 +30,7 @@ enum ColorStage {
 /// assert_eq!(buf[4..], [9, 9, 9, 0], "alpha-0 pixel left alone");
 /// # Ok::<(), cmaps::ColorFormulaError>(())
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ColorFormula {
     stages: Vec<ColorStage>,
 }
@@ -154,6 +154,110 @@ impl ColorFormula {
     /// operations between them is one stage).
     pub const MAX_STAGES: usize = 32;
 
+    /// The identity formula (leaves every pixel unchanged). Same as [`Default::default`].
+    #[inline]
+    pub const fn identity() -> Self {
+        Self { stages: Vec::new() }
+    }
+
+    /// Returns `true` when this formula has no operations and leaves every pixel unchanged.
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        self.stages.is_empty()
+    }
+
+    /// Build a single `Gamma` operation on the selected `[R, G, B]` channels.
+    ///
+    /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `value` is not finite or `<= 0.0`.
+    pub fn gamma(channels: [bool; 3], value: f64) -> Result<Self, ColorFormulaError> {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(bad_argument("gamma value must be a finite number > 0"));
+        }
+        if !channels.iter().any(|&c| c) {
+            return Ok(Self::identity());
+        }
+        let inv_g = 1.0 / value;
+        let mut pending = Pending::Identity;
+        pending.then(channels, &op_lut(|x| x.powf(inv_g)));
+        let mut stages = Vec::with_capacity(1);
+        pending.flush(&mut stages);
+        Ok(Self { stages })
+    }
+
+    /// Build a single `Sigmoidal` contrast operation on the selected `[R, G, B]` channels.
+    ///
+    /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `contrast` or `bias` is not finite,
+    /// or if `bias` is outside `[0.0, 1.0]`. Near-zero contrast (`contrast.abs() < 1e-12`) or
+    /// all-`false` channels yields the identity formula.
+    pub fn sigmoidal(
+        channels: [bool; 3],
+        contrast: f64,
+        bias: f64,
+    ) -> Result<Self, ColorFormulaError> {
+        if !contrast.is_finite() || !bias.is_finite() {
+            return Err(bad_argument("sigmoidal contrast and bias must be finite"));
+        }
+        if !(0.0..=1.0).contains(&bias) {
+            return Err(bad_argument("sigmoidal bias must be in [0, 1]"));
+        }
+        if contrast.abs() < 1e-12 || !channels.iter().any(|&c| c) {
+            return Ok(Self::identity());
+        }
+        let mut pending = Pending::Identity;
+        pending.then(channels, &op_lut(sigmoidal(contrast, bias)));
+        let mut stages = Vec::with_capacity(1);
+        pending.flush(&mut stages);
+        Ok(Self { stages })
+    }
+
+    /// Build a single LCH `Saturation` operation.
+    ///
+    /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `proportion` is not finite or `< 0.0`.
+    pub fn saturation(proportion: f64) -> Result<Self, ColorFormulaError> {
+        if !proportion.is_finite() || proportion < 0.0 {
+            return Err(bad_argument("saturation value must be finite >= 0"));
+        }
+        Ok(Self {
+            stages: vec![ColorStage::Saturation(proportion)],
+        })
+    }
+
+    /// Compose `self` followed by `next`, fusing adjacent LUT stages just as [`Self::parse`] does.
+    ///
+    /// Errors with [`ColorFormulaErrorKind::TooManyStages`] if the combined pipeline would exceed
+    /// [`Self::MAX_STAGES`].
+    pub fn then(mut self, next: Self) -> Result<Self, ColorFormulaError> {
+        if matches!(
+            (self.stages.last(), next.stages.first()),
+            (Some(ColorStage::Lut(_)), Some(ColorStage::Lut(_)))
+        ) {
+            let mut next_stages = next.stages.into_iter();
+            if let (Some(ColorStage::Lut(dst)), Some(ColorStage::Lut(src))) =
+                (self.stages.last_mut(), next_stages.next())
+            {
+                for (d, s) in dst.iter_mut().zip(&src) {
+                    for v in d.iter_mut() {
+                        *v = s[usize::from(*v)];
+                    }
+                }
+            }
+            self.stages.extend(next_stages);
+        } else {
+            self.stages.extend(next.stages);
+        }
+        if self.stages.len() > Self::MAX_STAGES {
+            return Err(ColorFormulaError::new(
+                ColorFormulaErrorKind::TooManyStages,
+                format!(
+                    "color formula has {} stages (max {})",
+                    self.stages.len(),
+                    Self::MAX_STAGES
+                ),
+            ));
+        }
+        Ok(self)
+    }
+
     /// Parse and compile a formula such as `"Gamma RGB 1.5 Sigmoidal RGB 15 0.35 Saturation 1.2"`.
     ///
     /// Errors, by [`ColorFormulaErrorKind`]: `TooLong` past [`Self::MAX_LEN`] bytes,
@@ -250,6 +354,7 @@ impl ColorFormula {
     /// The formula as one pass (an optional fused LUT, then an optional saturation), or `None`
     /// when LUT operations follow a `Saturation`, there are several saturations, or the
     /// saturation factor is not representable as a finite `f32`.
+    #[inline]
     pub fn as_single_pass(&self) -> Option<SinglePass<'_>> {
         fn luts([r, g, b]: &[[u8; 256]; 3]) -> Option<[&[u8; 256]; 3]> {
             Some([r, g, b])
@@ -332,7 +437,11 @@ impl ColorFormula {
                 let lin_lut = crate::srgb::srgb_to_linear_f64();
                 let sat = *sat;
                 for [r, g, b] in px {
-                    let mapped = [lr[usize::from(*r)], lg[usize::from(*g)], lb[usize::from(*b)]];
+                    let mapped = [
+                        lr[usize::from(*r)],
+                        lg[usize::from(*g)],
+                        lb[usize::from(*b)],
+                    ];
                     [*r, *g, *b] = apply_lch_saturation(mapped, sat, lin_lut);
                 }
             }
@@ -384,7 +493,11 @@ impl ColorFormula {
                     if SKIP && *a == 0 {
                         continue;
                     }
-                    let mapped = [lr[usize::from(*r)], lg[usize::from(*g)], lb[usize::from(*b)]];
+                    let mapped = [
+                        lr[usize::from(*r)],
+                        lg[usize::from(*g)],
+                        lb[usize::from(*b)],
+                    ];
                     [*r, *g, *b] = apply_lch_saturation(mapped, sat, lin_lut);
                 }
             }
@@ -398,6 +511,15 @@ impl ColorFormula {
                 }
             }
         }
+    }
+}
+
+impl std::str::FromStr for ColorFormula {
+    type Err = ColorFormulaError;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
     }
 }
 

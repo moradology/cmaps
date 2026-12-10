@@ -12,7 +12,7 @@ use serde_json::Value;
 pub enum JsonKind {
     /// An object is a discrete class map with integer keys (TiTiler's default).
     #[default]
-    Auto,
+    Discrete,
     /// An object is a linear ramp with numeric stop keys, blended in the given space
     /// (TiTiler's `colormap_type=linear`).
     Linear(ColormapSpace),
@@ -96,7 +96,7 @@ impl CustomColormap {
     /// ```
     /// use cmaps::{ColormapErrorKind, ColormapSpace, CustomColormap, JsonKind};
     ///
-    /// let classes = CustomColormap::from_json(r##"{"1": "#ff0000", "2": [0, 0, 255]}"##, JsonKind::Auto)?;
+    /// let classes = CustomColormap::from_json(r##"{"1": "#ff0000", "2": [0, 0, 255]}"##, JsonKind::Discrete)?;
     /// assert_eq!(classes.color_at(1.0), [255, 0, 0, 255]);
     ///
     /// let ramp = CustomColormap::from_json(
@@ -105,7 +105,7 @@ impl CustomColormap {
     /// )?;
     /// assert_eq!(ramp.color_at(5.0), [128, 128, 128, 255]);
     ///
-    /// let none = CustomColormap::from_json("{}", JsonKind::Auto).unwrap_err();
+    /// let none = CustomColormap::from_json("{}", JsonKind::Discrete).unwrap_err();
     /// assert_eq!(none.kind(), ColormapErrorKind::Empty);
     /// # Ok::<(), cmaps::ColormapError>(())
     /// ```
@@ -155,7 +155,7 @@ impl CustomColormap {
             ));
         }
         match (v, kind) {
-            (Value::Object(obj), JsonKind::Auto) => {
+            (Value::Object(obj), JsonKind::Discrete) => {
                 let entries = obj
                     .iter()
                     .map(|(k, c)| {

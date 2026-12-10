@@ -4,9 +4,14 @@ use super::*;
 fn catalog_names_are_sorted_unique_and_match_all() {
     assert_eq!(CATALOG_NAMES.len(), 211);
     assert!(CATALOG_NAMES.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(ColormapName::CATALOG.len(), 211);
     assert_eq!(ColormapName::ALL.len(), 212);
+    assert_eq!(ColormapName::ALL[0], ColormapName::Grayscale);
+    assert_eq!(&ColormapName::ALL[1..], ColormapName::CATALOG);
+    assert!(ColormapName::ALL.windows(2).all(|w| w[0] < w[1]));
     for (i, name) in ColormapName::ALL.iter().enumerate() {
         assert_eq!(*name as usize, i, "ALL is in discriminant order");
+        assert_eq!(name.as_ref(), name.as_str());
     }
 }
 
@@ -30,9 +35,12 @@ fn display_from_str_round_trips_for_every_name() {
 #[test]
 fn aliases_resolve_to_catalog_entries() {
     assert_eq!("grey".parse(), Ok(ColormapName::Gray));
+    assert_eq!(ColormapName::parse("grey"), Ok(ColormapName::Gray));
+    assert_eq!(ColormapName::Grey, ColormapName::Gray);
     assert_eq!("ndvi".parse(), Ok(ColormapName::Rdylgn));
     assert_eq!(ColormapName::Ndvi, ColormapName::Rdylgn);
     // Aliases are spellings, not variants: they display as their target.
+    assert_eq!(ColormapName::Grey.to_string(), "gray");
     assert_eq!(ColormapName::Ndvi.to_string(), "rdylgn");
 }
 
