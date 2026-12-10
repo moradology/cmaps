@@ -1,10 +1,13 @@
 //! The 256-entry colormap lookup table shared by named and custom colormaps, and the palette
 //! used to encode it as an indexed PNG with a transparent nodata entry.
 
+use std::sync::OnceLock;
+
 /// L1-resident 256-entry colormap LUT, held as packed RGBA8 and as opaque RGB8.
 ///
-/// Both views and the [`NodataPalette`] are built together by the constructors and are
-/// read-only afterwards, so they cannot disagree.
+/// Both views are built together by the constructors and are read-only afterwards, so they cannot
+/// disagree. The [`NodataPalette`] (used only for indexed PNG encoding) is computed lazily on
+/// first call to [`Self::nodata_palette`].
 ///
 /// ```
 /// use cmaps::ColormapLut;
@@ -16,16 +19,34 @@
 /// assert_eq!(lut.rgb()[7], [1, 2, 3]);
 /// assert_eq!(lut.rgba_u32()[7], u32::from_le_bytes([1, 2, 3, 255]));
 /// ```
-#[derive(Clone, PartialEq, Eq)]
 #[repr(align(64))]
 pub struct ColormapLut {
     /// Little-endian packed RGBA8 per entry (`u32::from_le_bytes([r, g, b, a])`).
     rgba_u32: [u32; 256],
     /// RGB8 per entry, matching the first three bytes of `rgba_u32`.
     rgb: [[u8; 3]; 256],
-    /// Indexed-PNG palette derived from `rgb`.
-    nodata: NodataPalette,
+    /// Indexed-PNG palette derived from `rgb`, initialized lazily on first request.
+    nodata: OnceLock<Box<NodataPalette>>,
 }
+
+impl Clone for ColormapLut {
+    fn clone(&self) -> Self {
+        Self {
+            rgba_u32: self.rgba_u32,
+            rgb: self.rgb,
+            nodata: OnceLock::new(),
+        }
+    }
+}
+
+impl PartialEq for ColormapLut {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.rgba_u32 == other.rgba_u32
+    }
+}
+
+impl Eq for ColormapLut {}
 
 impl std::fmt::Debug for ColormapLut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -43,8 +64,8 @@ impl ColormapLut {
         let rgb = table.map(|[r, g, b, _]| [r, g, b]);
         Self {
             rgba_u32,
-            nodata: NodataPalette::from_rgb(&rgb),
             rgb,
+            nodata: OnceLock::new(),
         }
     }
 
@@ -53,7 +74,7 @@ impl ColormapLut {
         Self {
             rgba_u32: table.map(|[r, g, b]| u32::from_le_bytes([r, g, b, 255])),
             rgb: *table,
-            nodata: NodataPalette::from_rgb(table),
+            nodata: OnceLock::new(),
         }
     }
 
@@ -76,10 +97,12 @@ impl ColormapLut {
         self.rgba_u32[usize::from(i)].to_le_bytes()
     }
 
-    /// The indexed-PNG palette of this LUT with a transparent nodata entry.
-    #[inline(always)]
+    /// The indexed-PNG palette of this LUT with a transparent nodata entry, computed lazily on
+    /// first call.
+    #[inline]
     pub fn nodata_palette(&self) -> &NodataPalette {
-        &self.nodata
+        self.nodata
+            .get_or_init(|| Box::new(NodataPalette::from_rgb(&self.rgb)))
     }
 }
 
@@ -187,5 +210,20 @@ mod tests {
             &NodataPalette::from_rgb(lut.rgb()),
             "palette is built from the RGB view"
         );
+    }
+
+    #[test]
+    fn nodata_palette_is_lazy_and_equality_ignores_init_state() {
+        assert!(
+            std::mem::size_of::<ColormapLut>() <= 1920,
+            "ColormapLut should stay ~1.8 KiB without inline NodataPalette, got {}",
+            std::mem::size_of::<ColormapLut>()
+        );
+        let table: [[u8; 3]; 256] = std::array::from_fn(|i| [i as u8, 255 - i as u8, 42]);
+        let a = ColormapLut::from_rgb(&table);
+        let b = a.clone();
+        // Touch nodata_palette on `a` only; `a == b` must still hold.
+        let _ = a.nodata_palette();
+        assert_eq!(a, b);
     }
 }

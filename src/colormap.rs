@@ -250,6 +250,7 @@ impl CustomColormap {
     }
 
     /// The representation, read-only.
+    #[inline]
     pub fn view(&self) -> ColormapView<'_> {
         match &self.repr {
             Repr::Discrete { dense, sparse } => ColormapView::Discrete { dense, sparse },
@@ -266,6 +267,7 @@ impl CustomColormap {
 
     /// The 256-entry table when this is a discrete map whose keys all lie in `0..=255`, so
     /// that a byte raster can be coloured by indexing (or encoded as an indexed PNG).
+    #[inline]
     pub fn as_byte_lut(&self) -> Option<&ColormapLut> {
         match &self.repr {
             Repr::Discrete { dense, sparse } if sparse.is_empty() => Some(dense),
@@ -331,41 +333,90 @@ fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
 /// assert_eq!(r.to_byte(-5.0), 0.0);
 /// assert_eq!(r.to_index(500.0), 127);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Rescale {
     min: f64,
     max: f64,
+    /// Precomputed `255.0 / (max - min)` on the normal fast path; `0.0` when `min == max` or
+    /// either bound is non-finite; `f64::INFINITY` when finite distinct bounds need the
+    /// overflow/subnormal-safe `ratio` fallback.
+    scale: f64,
+}
+
+impl PartialEq for Rescale {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.min == other.min && self.max == other.max
+    }
 }
 
 impl Rescale {
-    /// Map `min` to `0.0` and `max` to `255.0`. `min > max` gives a reversed scale; an empty
-    /// range (`min == max`) maps every value to `0.0`.
+    /// Map `min` to `0.0` and `max` to `255.0`. `min > max` gives a reversed scale.
+    ///
+    /// Degenerate ranges — an empty range (`min == max`) or any non-finite bound (`NaN`,
+    /// `±Infinity`) — map every input value consistently to `0.0` (index `0`).
+    #[inline(always)]
     pub fn new(min: f64, max: f64) -> Self {
-        Self { min, max }
+        let scale = if !min.is_finite() || !max.is_finite() || min == max {
+            0.0
+        } else {
+            let s = 255.0 / (max - min);
+            if s.is_finite() && s != 0.0 {
+                s
+            } else {
+                f64::INFINITY
+            }
+        };
+        Self { min, max, scale }
     }
 
     /// The value mapped to `0.0`.
-    pub fn min(&self) -> f64 {
+    #[inline(always)]
+    pub const fn min(&self) -> f64 {
         self.min
     }
 
     /// The value mapped to `255.0`.
-    pub fn max(&self) -> f64 {
+    #[inline(always)]
+    pub const fn max(&self) -> f64 {
         self.max
     }
 
-    /// `v` mapped into `0.0..=255.0` (clamped) in double precision. Endpoints map exactly and
-    /// extreme finite ranges do not overflow. NaN stays NaN.
+    /// `v` mapped into `0.0..=255.0` (clamped) in double precision.
+    ///
+    /// Endpoints map exactly, extreme finite ranges do not overflow, and normal finite ranges
+    /// multiply by a precomputed reciprocal instead of dividing per pixel. Degenerate ranges
+    /// (`min == max` or non-finite bounds) return `0.0`; for finite distinct bounds, `NaN`
+    /// input stays `NaN`.
     #[inline]
     pub fn to_byte(&self, v: f64) -> f64 {
-        if self.min == self.max {
+        if self.scale == 0.0 {
             return 0.0;
         }
-        (ratio(v, self.min, self.max) * 255.0).clamp(0.0, 255.0)
+        if self.scale.is_finite() {
+            if self.min < self.max {
+                if v <= self.min {
+                    return 0.0;
+                }
+                if v >= self.max {
+                    return 255.0;
+                }
+            } else {
+                if v >= self.min {
+                    return 0.0;
+                }
+                if v <= self.max {
+                    return 255.0;
+                }
+            }
+            ((v - self.min) * self.scale).clamp(0.0, 255.0)
+        } else {
+            (ratio(v, self.min, self.max) * 255.0).clamp(0.0, 255.0)
+        }
     }
 
     /// [`Self::to_byte`] truncated to a byte, as rio-tiler casts a rescaled array to `uint8`
-    /// (NaN gives `0`). Use it to index a [`ColormapLut`] or a discrete [`CustomColormap`].
+    /// (`NaN` gives `0`). Use it to index a [`ColormapLut`] or a discrete [`CustomColormap`].
     #[inline]
     pub fn to_index(&self, v: f64) -> u8 {
         self.to_byte(v) as u8

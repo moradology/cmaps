@@ -13,29 +13,29 @@ const CATALOG_LEN: usize = 211;
 /// consecutive entries.
 const COLORMAPS_PLANAR: &[u8; CATALOG_LEN * 256 * 4] = include_bytes!("colormaps_all.bin");
 
-/// Every catalog LUT in catalog name order, decoded once on first use.
-pub(crate) fn catalog_luts() -> &'static [ColormapLut; CATALOG_LEN] {
-    static ALL: OnceLock<Box<[ColormapLut; CATALOG_LEN]>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let planar = COLORMAPS_PLANAR;
-        let luts: Vec<ColormapLut> = (0..CATALOG_LEN)
-            .map(|c| {
-                let base = c * 1024;
-                let mut table = [[0u8; 4]; 256];
-                let mut px = [0u8; 4];
-                for (i, entry) in table.iter_mut().enumerate() {
-                    for (k, channel) in px.iter_mut().enumerate() {
-                        *channel = channel.wrapping_add(planar[base + k * 256 + i]);
-                    }
-                    *entry = px;
-                }
-                ColormapLut::from_rgba(&table)
-            })
-            .collect();
-        luts.into_boxed_slice()
-            .try_into()
-            .unwrap_or_else(|_| unreachable!("decoded exactly CATALOG_LEN colormaps"))
-    })
+/// Decode a single catalog LUT from the planar byte-delta table.
+fn decode_lut(index: usize) -> ColormapLut {
+    let planar = COLORMAPS_PLANAR;
+    let base = index * 1024;
+    let mut table = [[0u8; 4]; 256];
+    let mut px = [0u8; 4];
+    for (i, entry) in table.iter_mut().enumerate() {
+        for (k, channel) in px.iter_mut().enumerate() {
+            *channel = channel.wrapping_add(planar[base + k * 256 + i]);
+        }
+        *entry = px;
+    }
+    ColormapLut::from_rgba(&table)
+}
+
+/// One lazily initialized LUT per catalog entry (~3.4 KiB static), so looking up a single
+/// colormap decodes and allocates only that entry rather than all 211.
+static SLOTS: [OnceLock<Box<ColormapLut>>; CATALOG_LEN] = [const { OnceLock::new() }; CATALOG_LEN];
+
+/// Return catalog LUT `index`, decoding it on first use.
+#[inline]
+pub(crate) fn catalog_lut(index: usize) -> &'static ColormapLut {
+    SLOTS[index].get_or_init(|| Box::new(decode_lut(index)))
 }
 
 #[cfg(test)]

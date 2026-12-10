@@ -280,7 +280,27 @@ impl ColorFormula {
                     // Match `rio-color` LCH saturation: sRGB -> linear RGB -> CIE XYZ (D65) ->
                     // CIE Lab -> scale chroma `(a, b) *= sat` (exact equivalent of `C *= sat` at
                     // constant hue `H`) -> CIE XYZ -> linear RGB -> sRGB.
-                    [r, g, b] = apply_lch_saturation([r, g, b], *sat);
+                    let lin_lut = crate::srgb::srgb_to_linear_f64();
+                    [r, g, b] = apply_lch_saturation([r, g, b], *sat, lin_lut);
+                }
+            }
+        }
+        [r, g, b]
+    }
+
+    /// Multi-stage apply using an already-hoisted sRGB-to-linear table.
+    #[inline(always)]
+    fn apply_with_lut(&self, rgb: [u8; 3], lin_lut: &[f64; 256]) -> [u8; 3] {
+        let [mut r, mut g, mut b] = rgb;
+        for stage in &self.stages {
+            match stage {
+                ColorStage::Lut([lr, lg, lb]) => {
+                    r = lr[usize::from(r)];
+                    g = lg[usize::from(g)];
+                    b = lb[usize::from(b)];
+                }
+                ColorStage::Saturation(sat) => {
+                    [r, g, b] = apply_lch_saturation([r, g, b], *sat, lin_lut);
                 }
             }
         }
@@ -290,40 +310,93 @@ impl ColorFormula {
     /// Apply the formula in place to RGB pixels. From a byte buffer use
     /// `buf.as_chunks_mut::<3>().0` (any trailing partial pixel stays with the caller).
     pub fn apply_rgb(&self, px: &mut [[u8; 3]]) {
-        if let [ColorStage::Lut([lr, lg, lb])] = self.stages.as_slice() {
-            // Hoisted single-LUT path (the common Gamma / Sigmoidal case).
-            for [r, g, b] in px {
-                *r = lr[usize::from(*r)];
-                *g = lg[usize::from(*g)];
-                *b = lb[usize::from(*b)];
+        match self.stages.as_slice() {
+            [] => {}
+            [ColorStage::Lut([lr, lg, lb])] => {
+                // Hoisted single-LUT path (the common Gamma / Sigmoidal case).
+                for [r, g, b] in px {
+                    *r = lr[usize::from(*r)];
+                    *g = lg[usize::from(*g)];
+                    *b = lb[usize::from(*b)];
+                }
             }
-            return;
-        }
-        for p in px {
-            *p = self.apply(*p);
+            [ColorStage::Saturation(sat)] => {
+                let lin_lut = crate::srgb::srgb_to_linear_f64();
+                let sat = *sat;
+                for p in px {
+                    *p = apply_lch_saturation(*p, sat, lin_lut);
+                }
+            }
+            [ColorStage::Lut([lr, lg, lb]), ColorStage::Saturation(sat)] => {
+                // Hoisted single-pass LUT + Saturation combo.
+                let lin_lut = crate::srgb::srgb_to_linear_f64();
+                let sat = *sat;
+                for [r, g, b] in px {
+                    let mapped = [lr[usize::from(*r)], lg[usize::from(*g)], lb[usize::from(*b)]];
+                    [*r, *g, *b] = apply_lch_saturation(mapped, sat, lin_lut);
+                }
+            }
+            _ => {
+                let lin_lut = crate::srgb::srgb_to_linear_f64();
+                for p in px {
+                    *p = self.apply_with_lut(*p, lin_lut);
+                }
+            }
         }
     }
 
     /// Apply the formula in place to the colour of RGBA pixels; alpha is never changed.
     /// From a byte buffer use `buf.as_chunks_mut::<4>().0`.
     pub fn apply_rgba(&self, px: &mut [[u8; 4]], transparent: Transparent) {
-        let skip = transparent == Transparent::Skip;
-        if let [ColorStage::Lut([lr, lg, lb])] = self.stages.as_slice() {
-            for [r, g, b, a] in px {
-                if skip && *a == 0 {
-                    continue;
-                }
-                *r = lr[usize::from(*r)];
-                *g = lg[usize::from(*g)];
-                *b = lb[usize::from(*b)];
-            }
-            return;
+        match transparent {
+            Transparent::Skip => self.apply_rgba_inner::<true>(px),
+            Transparent::Process => self.apply_rgba_inner::<false>(px),
         }
-        for [r, g, b, a] in px {
-            if skip && *a == 0 {
-                continue;
+    }
+
+    fn apply_rgba_inner<const SKIP: bool>(&self, px: &mut [[u8; 4]]) {
+        match self.stages.as_slice() {
+            [] => {}
+            [ColorStage::Lut([lr, lg, lb])] => {
+                for [r, g, b, a] in px {
+                    if SKIP && *a == 0 {
+                        continue;
+                    }
+                    *r = lr[usize::from(*r)];
+                    *g = lg[usize::from(*g)];
+                    *b = lb[usize::from(*b)];
+                }
             }
-            [*r, *g, *b] = self.apply([*r, *g, *b]);
+            [ColorStage::Saturation(sat)] => {
+                let lin_lut = crate::srgb::srgb_to_linear_f64();
+                let sat = *sat;
+                for [r, g, b, a] in px {
+                    if SKIP && *a == 0 {
+                        continue;
+                    }
+                    [*r, *g, *b] = apply_lch_saturation([*r, *g, *b], sat, lin_lut);
+                }
+            }
+            [ColorStage::Lut([lr, lg, lb]), ColorStage::Saturation(sat)] => {
+                let lin_lut = crate::srgb::srgb_to_linear_f64();
+                let sat = *sat;
+                for [r, g, b, a] in px {
+                    if SKIP && *a == 0 {
+                        continue;
+                    }
+                    let mapped = [lr[usize::from(*r)], lg[usize::from(*g)], lb[usize::from(*b)]];
+                    [*r, *g, *b] = apply_lch_saturation(mapped, sat, lin_lut);
+                }
+            }
+            _ => {
+                let lin_lut = crate::srgb::srgb_to_linear_f64();
+                for [r, g, b, a] in px {
+                    if SKIP && *a == 0 {
+                        continue;
+                    }
+                    [*r, *g, *b] = self.apply_with_lut([*r, *g, *b], lin_lut);
+                }
+            }
         }
     }
 }
@@ -340,20 +413,11 @@ fn lin_to_byte_exact(c: f64) -> u8 {
     (s.clamp(0.0, 1.0) * 255.0) as u8
 }
 
-/// For each byte `k`, the linear value from which [`lin_to_byte_exact`] gives `k` or more:
-/// the companding undone at `k / 255`. A value is placed by a binary search over these
-/// instead of a power per channel.
-fn byte_thresholds() -> &'static [f64; 256] {
-    // `thresholds[k]` is the sRGB-decoded value of `k / 255`, i.e. the shared decode table
-    // (entry 0 is 0 and unused by the search).
-    crate::srgb::srgb_to_linear_f64()
-}
-
-/// [`lin_to_byte_exact`] without its power: the thresholds place the value, and only a
-/// value within a hair of one, where the two could part, is worked out in full.
+/// [`lin_to_byte_exact`] without its power: `thresholds` (the shared sRGB-decode table where
+/// entry `k` is the linear value of `k / 255`) places the value by binary search, and only a
+/// value within a hair of an edge is worked out in full.
 #[inline(always)]
-fn lin_to_byte(c: f64) -> u8 {
-    let t = byte_thresholds();
+fn lin_to_byte(c: f64, t: &[f64; 256]) -> u8 {
     let k = t[1..].partition_point(|edge| *edge <= c);
     let near = |edge: f64| (c - edge).abs() <= edge.abs() * 1e-9 + 1e-15;
     if near(t[k]) || (k < 255 && near(t[k + 1])) {
@@ -366,14 +430,13 @@ fn lin_to_byte(c: f64) -> u8 {
 /// and back, in double precision; then rio-tiler's truncation to a byte (`scale_dtype`).
 /// Scaling chroma at constant hue is scaling Lab's `(a, b)`, which is what is done here.
 #[inline(always)]
-fn apply_lch_saturation([r, g, b]: [u8; 3], sat: f64) -> [u8; 3] {
+fn apply_lch_saturation([r, g, b]: [u8; 3], sat: f64, lin_lut: &[f64; 256]) -> [u8; 3] {
     const DELTA: f64 = 6.0 / 29.0;
     const T0: f64 = DELTA * DELTA * DELTA;
     const BINTERCEPT: f64 = 4.0 / 29.0;
     const XN: f64 = 0.95047;
     const ZN: f64 = 1.08883;
     let alpha: f64 = DELTA.powi(-2) / 3.0;
-    let lin_lut = crate::srgb::srgb_to_linear_f64();
     let (rl, gl, bl) = (
         lin_lut[usize::from(r)],
         lin_lut[usize::from(g)],
@@ -414,7 +477,11 @@ fn apply_lch_saturation([r, g, b]: [u8; 3], sat: f64) -> [u8; 3] {
     let rl2 = (x2 * 3.2404542) + (y2 * -1.5371385) + (z2 * -0.4985314);
     let gl2 = (x2 * -0.9692660) + (y2 * 1.8760108) + (z2 * 0.0415560);
     let bl2 = (x2 * 0.0556434) + (y2 * -0.2040259) + (z2 * 1.0572252);
-    [lin_to_byte(rl2), lin_to_byte(gl2), lin_to_byte(bl2)]
+    [
+        lin_to_byte(rl2, lin_lut),
+        lin_to_byte(gl2, lin_lut),
+        lin_to_byte(bl2, lin_lut),
+    ]
 }
 
 #[cfg(test)]

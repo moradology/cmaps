@@ -239,7 +239,28 @@ fn rescale_maps_onto_bytes_in_f64() {
 
     assert_eq!(Rescale::new(5.0, 5.0).to_byte(7.0), 0.0, "empty range");
     assert_eq!(Rescale::new(10.0, 0.0).to_byte(0.0), 255.0, "reversed");
+    // Exact endpoints even for denominators whose reciprocal is non-exact in binary.
+    for hi in [3.0, 7.0, 49.0, 99.0, 1000.0] {
+        let rr = Rescale::new(0.0, hi);
+        assert_eq!(rr.to_byte(0.0), 0.0);
+        assert_eq!(rr.to_byte(hi), 255.0, "hi={hi}");
+        assert_eq!(rr.to_index(hi), 255, "hi={hi}");
+    }
+    // Non-finite bounds consistently map every value to 0.0 / 0.
+    for (lo, hi) in [
+        (f64::NAN, f64::NAN),
+        (f64::NAN, 10.0),
+        (0.0, f64::NAN),
+        (f64::NEG_INFINITY, f64::INFINITY),
+        (0.0, f64::INFINITY),
+        (f64::NEG_INFINITY, 0.0),
+    ] {
+        let degen = Rescale::new(lo, hi);
+        assert_eq!(degen.to_byte(1.0), 0.0, "({lo}, {hi})");
+        assert_eq!(degen.to_index(1.0), 0, "({lo}, {hi})");
+    }
     let wide = Rescale::new(-f64::MAX, f64::MAX);
+    assert_eq!(wide, Rescale::new(-f64::MAX, f64::MAX));
     assert_eq!(wide.to_byte(0.0), 127.5, "no overflow");
 
     // Feeding a ramp and an interval map.

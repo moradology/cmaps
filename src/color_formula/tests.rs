@@ -65,7 +65,10 @@ fn single_pass_shapes() {
 #[test]
 fn typed_buffers_match_per_pixel_apply() {
     for text in [
+        "",
         "Gamma RGB 1.7",
+        "Saturation 1.4",
+        "Gamma RGB 1.5 Sigmoidal RGB 10 0.35 Saturation 1.2",
         "Gamma G 1.2 Saturation 1.3 Sigmoidal RB 8 0.4",
     ] {
         let f = ColorFormula::parse(text).unwrap();

@@ -137,6 +137,7 @@ fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
 }
 
 /// Convert OKLab `[L, a, b]` to gamut-clipped sRGB bytes.
+#[inline(always)]
 pub fn oklab_to_srgb(lab: [f32; 3]) -> [u8; 3] {
     let [l, a, b] = lab;
     let [dl, dm, ds] = ab_to_lms_offsets(a, b);
@@ -164,6 +165,7 @@ pub struct LightnessPlan {
 
 impl LightnessPlan {
     /// Plan for relighting the sRGB colour `rgb`.
+    #[inline(always)]
     pub fn new(rgb: [u8; 3]) -> Self {
         let [l, a, b] = srgb_to_oklab(rgb);
         let [dl, dm, ds] = ab_to_lms_offsets(a, b);
@@ -171,8 +173,16 @@ impl LightnessPlan {
     }
 
     /// The colour's own OKLab lightness `L` (`0.0` black to `1.0` white).
-    pub fn lightness(&self) -> f32 {
+    #[inline(always)]
+    pub const fn lightness(&self) -> f32 {
         self.l
+    }
+
+    /// Pre-multiplied `(dl, dm, ds)` LMS chroma offsets, for SIMD relighting kernels that
+    /// compute `L_new + (dl, dm, ds)` directly without repeating the OKLab-to-LMS matrix.
+    #[inline(always)]
+    pub const fn lms_offsets(&self) -> [f32; 3] {
+        [self.dl, self.dm, self.ds]
     }
 
     /// The colour at OKLab lightness `l`, gamut-clipped toward gray of that lightness.
@@ -183,6 +193,7 @@ impl LightnessPlan {
 }
 
 /// Interpolate two straight-alpha RGBA colours in OKLab (alpha linearly) at `t ∈ [0, 1]`.
+#[inline]
 pub fn lerp_oklab_rgba(c0: [u8; 4], c1: [u8; 4], t: f32) -> [u8; 4] {
     let p = srgb_to_oklab([c0[0], c0[1], c0[2]]);
     let q = srgb_to_oklab([c1[0], c1[1], c1[2]]);
@@ -221,6 +232,7 @@ mod tests {
             let plan = LightnessPlan::new(rgb);
             let lab = srgb_to_oklab(rgb);
             assert_eq!(plan.lightness(), lab[0]);
+            assert_eq!(plan.lms_offsets(), ab_to_lms_offsets(lab[1], lab[2]));
             assert_eq!(plan.with_lightness(lab[0]), oklab_to_srgb(lab));
             for l in [0.0, 0.3, 0.7, 1.0] {
                 assert_eq!(plan.with_lightness(l), oklab_to_srgb([l, lab[1], lab[2]]));

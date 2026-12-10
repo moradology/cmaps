@@ -290,6 +290,7 @@ impl ColormapName {
     pub const Ndvi: Self = Self::Rdylgn;
 
     /// Canonical lowercase name (`"grayscale"` for [`ColormapName::Grayscale`]).
+    #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Grayscale => "grayscale",
@@ -297,14 +298,15 @@ impl ColormapName {
         }
     }
 
-    /// The static 256-entry LUT for this colormap (decoded once, never reallocated).
+    /// The static 256-entry LUT for this colormap (decoded lazily on first use, never reallocated).
+    #[inline]
     pub fn lut(self) -> &'static ColormapLut {
         match self {
             Self::Grayscale => {
                 static LUT: OnceLock<ColormapLut> = OnceLock::new();
                 LUT.get_or_init(|| ColormapLut::from_rgb(&identity_grayscale_rgb()))
             }
-            other => &crate::colormap_catalog::catalog_luts()[other as usize - 1],
+            other => crate::colormap_catalog::catalog_lut(other as usize - 1),
         }
     }
 

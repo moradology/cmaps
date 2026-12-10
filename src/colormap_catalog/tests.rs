@@ -11,10 +11,9 @@ use super::*;
 
 #[test]
 fn embedded_catalog_matches_reference_hash() {
-    let luts = catalog_luts();
-    assert_eq!(luts.len(), 211);
     let mut h = FNV1A64_OFFSET_BASIS;
-    for lut in luts {
+    for i in 0..CATALOG_LEN {
+        let lut = catalog_lut(i);
         for &px in lut.rgba_u32() {
             h = fnv1a64_update(h, &px.to_le_bytes());
         }

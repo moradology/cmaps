@@ -43,11 +43,13 @@ impl ColormapError {
     }
 
     /// The category of this error.
+    #[inline]
     pub fn kind(&self) -> ColormapErrorKind {
         self.kind
     }
 
     /// Human-readable description of what was wrong with the input.
+    #[inline]
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -91,11 +93,13 @@ impl ColorFormulaError {
     }
 
     /// The category of this error.
+    #[inline]
     pub fn kind(&self) -> ColorFormulaErrorKind {
         self.kind
     }
 
     /// Human-readable description of what was wrong with the input.
+    #[inline]
     pub fn message(&self) -> &str {
         &self.message
     }

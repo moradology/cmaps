@@ -88,19 +88,24 @@ fn saturation_lands_where_rio_tiler_puts_it() {
 
 #[test]
 fn the_threshold_search_gives_the_exact_byte() {
+    let thresholds = crate::srgb::srgb_to_linear_f64();
     let mut c = -0.01f64;
     while c < 1.02 {
-        assert_eq!(lin_to_byte(c), lin_to_byte_exact(c), "{c}");
+        assert_eq!(lin_to_byte(c, thresholds), lin_to_byte_exact(c), "{c}");
         c += 1.0 / 99_991.0;
     }
     for k in 0..256 {
-        let edge = byte_thresholds()[k];
+        let edge = thresholds[k];
         for c in [
             edge,
             f64::from_bits(edge.to_bits().saturating_sub(1)),
             f64::from_bits(edge.to_bits() + 1),
         ] {
-            assert_eq!(lin_to_byte(c), lin_to_byte_exact(c), "byte {k} at {c}");
+            assert_eq!(
+                lin_to_byte(c, thresholds),
+                lin_to_byte_exact(c),
+                "byte {k} at {c}"
+            );
         }
     }
 }
