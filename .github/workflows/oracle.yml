@@ -1,0 +1,26 @@
+name: Oracle
+# Differential oracle vs rio-tiler 9.4.14 / color-operations 0.4.0.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+env:
+  CARGO_TERM_COLOR: always
+  RUST_MIN_STACK: 8388608
+jobs:
+  rio-tiler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Regenerate the recordings from the pinned upstream and fail on any drift.
+      - run: uv run scripts/gen_apply_cmap_oracle.py --check
+      - run: uv run scripts/gen_colormaps.py --verify
+      # Replay them against cmaps.
+      - run: cargo test --test apply_cmap_oracle
+      - run: cargo test --lib color_formula::rio_tests
