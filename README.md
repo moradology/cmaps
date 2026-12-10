@@ -6,7 +6,7 @@ Not yet published to crates.io.
 
 ## What it does
 
-- **211 named colormaps (`ColormapName`)**: parsed by name (matching `rio-tiler` / TiTiler names, including `_r` reversed variants and aliases `grey`, `grayscale`, `ndvi`) into a static 64-byte-aligned `ColormapLut` (`[u32; 256]` RGBA and `[[u8; 3]; 256]` RGB). Lookups do not allocate.
+- **211 named colormaps (`ColormapName`)**: parsed by name (matching `rio-tiler` / TiTiler names, including `_r` reversed variants and aliases `grey`, `ndvi`, plus `grayscale` for the identity ramp) into a static 64-byte-aligned `ColormapLut` (`[u32; 256]` RGBA and `[[u8; 3]; 256]` RGB). Lookups do not allocate.
 - **Custom colormaps (`CustomColormap`)**: parses TiTiler-style JSON discrete, linear, and interval colormaps with sRGB or OKLab interpolation.
 - **Color formulas (`ColorFormula`)**: parses and applies `rio-color` strings (`Gamma`, `Sigmoidal`, `Saturation`), fused into three 256-byte LUTs.
 - **OKLab (`oklab`)**: `srgb_to_oklab`, `oklab_to_srgb`, and `lerp_oklab_rgba`.

@@ -42,7 +42,7 @@ upstream's data files; treat it as an audit checklist, not a legal conclusion.
 ## Code-level (non-data) items
 
 * `Grayscale` — generated identity ramp, no third-party data.
-* Aliases `grey`, `grayscale`, `ndvi` → existing catalog entries; no extra data.
+* Aliases `grey`, `ndvi` → existing catalog entries; no extra data.
 * `rio-color` formula semantics (`Gamma`, `Sigmoidal`, `Saturation`) are reimplemented from the
   published `color-operations` 0.4.0 behaviour (rio-tiler 9.4.14); test vectors in
   `tests/data/color_formula_rio.txt` were generated from that implementation (MIT,

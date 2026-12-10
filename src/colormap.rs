@@ -613,13 +613,14 @@ const fn identity_grayscale_rgb() -> [[u8; 3]; 256] {
 
 #[cfg(feature = "catalog")]
 /// Spellings not present in `rio-tiler`'s 211-entry catalog that alias an existing catalog ramp.
-const ALIASES: &[(&str, &str)] = &[("grey", "gray"), ("grayscale", "gray"), ("ndvi", "rdylgn")];
+const ALIASES: &[(&str, &str)] = &[("grey", "gray"), ("ndvi", "rdylgn")];
 
 #[cfg(feature = "catalog")]
 /// A built-in colormap: one of the 211 `rio-tiler` catalog entries or the identity grayscale ramp.
 ///
 /// Parse with [`str::parse`] / [`ColormapName::from_str_opt`] (case-insensitive, with the
-/// aliases `grey`, `grayscale` and `ndvi`), then call [`ColormapName::lut`].
+/// aliases `grey` and `ndvi`; `grayscale` is [`ColormapName::Grayscale`] itself), then call
+/// [`ColormapName::lut`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ColormapName {
     /// Identity 0..=255 grayscale ramp used when a single-band raster is drawn without a
@@ -687,6 +688,10 @@ impl ColormapName {
     /// [`str::parse`], this does not trim whitespace.
     pub fn from_str_opt(s: &str) -> Option<Self> {
         let lower = s.to_ascii_lowercase();
+        // Must mirror `as_str` so that `Display` -> `FromStr` round-trips.
+        if lower == "grayscale" {
+            return Some(Self::Grayscale);
+        }
         let canonical = ALIASES
             .iter()
             .find_map(|&(alias, target)| (alias == lower).then_some(target))

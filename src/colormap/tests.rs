@@ -49,11 +49,29 @@ fn named_constants_and_aliases_resolve_to_single_catalog_table() {
         );
         assert_eq!(parsed.lut().rgb, constant.lut().rgb, "{name} LUT bytes");
     }
-    // gray, grey, and grayscale are all aliases for matplotlib's `gray` in the catalog.
+    // grey is an alias for matplotlib's `gray`; grayscale is the identity ramp.
     let gray = ColormapName::from_str_opt("gray").unwrap();
     assert_eq!(ColormapName::from_str_opt("grey").unwrap(), gray);
-    assert_eq!(ColormapName::from_str_opt("grayscale").unwrap(), gray);
-    assert_eq!(ColormapName::from_str_opt("GRAYSCALE").unwrap(), gray);
+    assert_eq!(
+        ColormapName::from_str_opt("grayscale"),
+        Some(ColormapName::Grayscale)
+    );
+    assert_eq!(
+        ColormapName::from_str_opt("GRAYSCALE"),
+        Some(ColormapName::Grayscale)
+    );
+}
+
+#[test]
+fn display_from_str_round_trips_for_every_name() {
+    let g = ColormapName::Grayscale;
+    assert_eq!(g.to_string(), "grayscale");
+    assert_eq!(g.to_string().parse::<ColormapName>().unwrap(), g);
+    assert_eq!(" Grayscale ".parse::<ColormapName>().unwrap(), g);
+    for idx in 0..crate::COLORMAP_CATALOG_NAMES.len() as u16 {
+        let name = ColormapName::Catalog(idx);
+        assert_eq!(name.to_string().parse::<ColormapName>().unwrap(), name);
+    }
 }
 
 #[test]
