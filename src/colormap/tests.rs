@@ -367,3 +367,26 @@ fn color_at_rescaled_and_batch_apply_match_scalar_lookups() {
         }
     }
 }
+
+#[test]
+fn rescale_preserves_exact_division_for_discrete_palette_selection() {
+    let r = Rescale::new(0.0, 105.0);
+    assert_eq!(r.to_byte(21.0), 51.0);
+    assert_eq!(r.to_index(21.0), 51);
+
+    let rev = Rescale::new(105.0, 0.0);
+    assert_eq!(rev.to_byte(84.0), 51.0);
+    assert_eq!(rev.to_index(84.0), 51);
+
+    let c50 = [50, 0, 0, 255];
+    let c51 = [51, 255, 0, 255];
+    let cmap = CustomColormap::discrete([(50, c50), (51, c51)]).unwrap();
+    assert_eq!(cmap.color_at_rescaled(21.0, r), c51);
+    assert_eq!(cmap.color_at_rescaled(84.0, rev), c51);
+
+    let mut batch = [[0u8; 4]; 1];
+    cmap.apply_f32_rescaled(&[21.0], r, &mut batch);
+    assert_eq!(batch[0], c51);
+    cmap.apply_f32_rescaled(&[84.0], rev, &mut batch);
+    assert_eq!(batch[0], c51);
+}

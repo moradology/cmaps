@@ -492,21 +492,10 @@ fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
 /// assert_eq!(r.to_byte(-5.0), 0.0);
 /// assert_eq!(r.to_index(500.0), 127);
 /// ```
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rescale {
     min: f64,
     max: f64,
-    /// Precomputed `255.0 / (max - min)` on the normal fast path; `0.0` when `min == max` or
-    /// either bound is non-finite; `f64::INFINITY` when finite distinct bounds need the
-    /// overflow/subnormal-safe `ratio` fallback.
-    scale: f64,
-}
-
-impl PartialEq for Rescale {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.min == other.min && self.max == other.max
-    }
 }
 
 impl Rescale {
@@ -516,17 +505,7 @@ impl Rescale {
     /// `±Infinity`) — map every input value consistently to `0.0` (index `0`).
     #[inline(always)]
     pub fn new(min: f64, max: f64) -> Self {
-        let scale = if !min.is_finite() || !max.is_finite() || min == max {
-            0.0
-        } else {
-            let s = 255.0 / (max - min);
-            if s.is_finite() && s != 0.0 {
-                s
-            } else {
-                f64::INFINITY
-            }
-        };
-        Self { min, max, scale }
+        Self { min, max }
     }
 
     /// The value mapped to `0.0`.
@@ -543,35 +522,15 @@ impl Rescale {
 
     /// `v` mapped into `0.0..=255.0` (clamped) in double precision.
     ///
-    /// Endpoints map exactly, extreme finite ranges do not overflow, and normal finite ranges
-    /// multiply by a precomputed reciprocal instead of dividing per pixel. Degenerate ranges
+    /// Endpoints map exactly and extreme finite ranges do not overflow. Degenerate ranges
     /// (`min == max` or non-finite bounds) return `0.0`; for finite distinct bounds, `NaN`
     /// input stays `NaN`.
     #[inline]
     pub fn to_byte(&self, v: f64) -> f64 {
-        if self.scale == 0.0 {
+        if !self.min.is_finite() || !self.max.is_finite() || self.min == self.max {
             return 0.0;
         }
-        if self.scale.is_finite() {
-            if self.min < self.max {
-                if v <= self.min {
-                    return 0.0;
-                }
-                if v >= self.max {
-                    return 255.0;
-                }
-            } else {
-                if v >= self.min {
-                    return 0.0;
-                }
-                if v <= self.max {
-                    return 255.0;
-                }
-            }
-            ((v - self.min) * self.scale).clamp(0.0, 255.0)
-        } else {
-            (ratio(v, self.min, self.max) * 255.0).clamp(0.0, 255.0)
-        }
+        (ratio(v, self.min, self.max) * 255.0).clamp(0.0, 255.0)
     }
 
     /// [`Self::to_byte`] truncated to a byte, as rio-tiler casts a rescaled array to `uint8`
