@@ -673,15 +673,54 @@ impl ColormapName {
         "rdylgn",
     ));
 
-    /// Canonical lowercase name (`"grayscale"` for [`ColormapName::Grayscale`]).
-    pub fn as_str(self) -> &'static str {
+    /// Validated constructor for [`ColormapName::Catalog`]: `None` when `idx` is not a catalog
+    /// index (`idx >= COLORMAP_CATALOG_NAMES.len()`).
+    pub fn from_index(idx: u16) -> Option<Self> {
+        (usize::from(idx) < crate::colormap_catalog::COLORMAP_CATALOG_NAMES.len())
+            .then_some(Self::Catalog(idx))
+    }
+
+    /// False only for a hand-built [`ColormapName::Catalog`] whose index is out of range.
+    pub fn is_valid(self) -> bool {
         match self {
-            Self::Grayscale => "grayscale",
-            Self::Catalog(idx) => crate::colormap_catalog::COLORMAP_CATALOG_NAMES
-                .get(usize::from(idx))
-                .copied()
-                .unwrap_or("unknown"),
+            Self::Grayscale => true,
+            Self::Catalog(idx) => Self::from_index(idx).is_some(),
         }
+    }
+
+    /// The name with an out-of-range catalog index resolved to the last catalog entry.
+    ///
+    /// The one place that decides what an invalid [`ColormapName::Catalog`] means, so
+    /// [`Self::as_str`], [`Self::lut`] and `Display` always describe the same colormap.
+    fn resolved(self) -> Self {
+        match self {
+            Self::Catalog(idx) => {
+                let last = crate::colormap_catalog::COLORMAP_CATALOG_NAMES.len() - 1;
+                Self::Catalog(idx.min(last as u16))
+            }
+            other => other,
+        }
+    }
+
+    /// Canonical lowercase name (`"grayscale"` for [`ColormapName::Grayscale`]).
+    ///
+    /// An out-of-range [`ColormapName::Catalog`] index resolves to the last catalog entry, the
+    /// same colormap [`Self::lut`] returns; use [`Self::try_as_str`] to detect it.
+    pub fn as_str(self) -> &'static str {
+        match self.resolved() {
+            Self::Grayscale => "grayscale",
+            Self::Catalog(idx) => crate::colormap_catalog::COLORMAP_CATALOG_NAMES[usize::from(idx)],
+        }
+    }
+
+    /// Like [`Self::as_str`], but `None` for an out-of-range catalog index.
+    pub fn try_as_str(self) -> Option<&'static str> {
+        self.is_valid().then(|| self.as_str())
+    }
+
+    /// Like [`Self::lut`], but `None` for an out-of-range catalog index.
+    pub fn try_lut(self) -> Option<&'static ColormapLut> {
+        self.is_valid().then(|| self.lut())
     }
 
     /// Case-insensitive lookup by catalog name or alias, `None` when unknown. Unlike
@@ -701,9 +740,10 @@ impl ColormapName {
 
     /// The static 256-entry LUT for this colormap (built once, never reallocated).
     ///
-    /// Out-of-range [`ColormapName::Catalog`] indices clamp to the last catalog entry.
+    /// An out-of-range [`ColormapName::Catalog`] index resolves to the last catalog entry, the
+    /// same colormap [`Self::as_str`] names; use [`Self::try_lut`] to detect it.
     pub fn lut(self) -> &'static ColormapLut {
-        match self {
+        match self.resolved() {
             Self::Catalog(idx) => crate::colormap_catalog::catalog_lut(idx),
             Self::Grayscale => {
                 static LUT: OnceLock<ColormapLut> = OnceLock::new();

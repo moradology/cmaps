@@ -461,3 +461,26 @@ fn linear_from_stops_caps_input_count_before_dedup() {
         .is_ok()
     );
 }
+
+#[test]
+fn out_of_range_catalog_index_is_handled_consistently() {
+    let n = crate::COLORMAP_CATALOG_NAMES.len() as u16;
+    let last = ColormapName::Catalog(n - 1);
+    assert!(ColormapName::from_index(n).is_none());
+    assert_eq!(ColormapName::from_index(n - 1), Some(last));
+    for bad in [ColormapName::Catalog(n), ColormapName::Catalog(u16::MAX)] {
+        assert!(!bad.is_valid());
+        assert!(bad.try_lut().is_none());
+        assert!(bad.try_as_str().is_none());
+        // Infallible accessors agree with each other (never "unknown").
+        assert_eq!(bad.as_str(), last.as_str());
+        assert_eq!(bad.to_string(), last.as_str());
+        assert!(std::ptr::eq(bad.lut(), last.lut()));
+        assert_eq!(bad.to_string().parse::<ColormapName>().unwrap(), last);
+    }
+    for good in [last, ColormapName::Catalog(0), ColormapName::Grayscale] {
+        assert!(good.is_valid());
+        assert_eq!(good.try_as_str(), Some(good.as_str()));
+        assert!(std::ptr::eq(good.try_lut().unwrap(), good.lut()));
+    }
+}
