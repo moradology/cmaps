@@ -302,25 +302,6 @@ impl ColorFormula {
     }
 }
 
-/// sRGB byte -> linear, in double precision: color-operations' `_rgb_to_xyz` companding of
-/// `i / 255`, once for each of the 256 bytes.
-#[inline(always)]
-fn srgb_to_lin_lut() -> &'static [f64; 256] {
-    static LUT: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
-    LUT.get_or_init(|| {
-        let mut t = [0.0f64; 256];
-        for (i, slot) in t.iter_mut().enumerate() {
-            let u = i as f64 / 255.0;
-            *slot = if u <= 0.04045 {
-                u / 12.92
-            } else {
-                ((u + 0.055) / 1.055).powf(2.4)
-            };
-        }
-        t
-    })
-}
-
 /// The byte rio-tiler makes of a linear value: sRGB companding, held to 0..1, times 255,
 /// truncated. color-operations' `_xyz_to_rgb` and `scale_dtype`, term for term.
 #[inline(always)]
@@ -337,19 +318,9 @@ fn lin_to_byte_exact(c: f64) -> u8 {
 /// the companding undone at `k / 255`. A value is placed by a binary search over these
 /// instead of a power per channel.
 fn byte_thresholds() -> &'static [f64; 256] {
-    static T: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
-    T.get_or_init(|| {
-        let mut t = [0.0f64; 256];
-        for (k, slot) in t.iter_mut().enumerate().skip(1) {
-            let s = k as f64 / 255.0;
-            *slot = if s <= 0.04045 {
-                s / 12.92
-            } else {
-                ((s + 0.055) / 1.055).powf(2.4)
-            };
-        }
-        t
-    })
+    // `thresholds[k]` is the sRGB-decoded value of `k / 255`, i.e. the shared decode table
+    // (entry 0 is 0 and unused by the search).
+    crate::srgb::srgb_to_linear_f64()
 }
 
 /// [`lin_to_byte_exact`] without its power: the thresholds place the value, and only a
@@ -376,7 +347,7 @@ fn apply_lch_saturation(r: u8, g: u8, b: u8, sat: f64) -> (u8, u8, u8) {
     const XN: f64 = 0.95047;
     const ZN: f64 = 1.08883;
     let alpha: f64 = DELTA.powi(-2) / 3.0;
-    let lin_lut = srgb_to_lin_lut();
+    let lin_lut = crate::srgb::srgb_to_linear_f64();
     let (rl, gl, bl) = (
         lin_lut[usize::from(r)],
         lin_lut[usize::from(g)],

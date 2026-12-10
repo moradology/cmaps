@@ -3,24 +3,12 @@
 //! Used by perceptual 1D linear colormaps ([`crate::ColormapSpace::Oklab`]) and exposed for
 //! callers that want to interpolate colours in OKLab themselves.
 
-use std::sync::OnceLock;
+use crate::srgb::srgb_to_linear_f64;
 
-/// Exact 256-entry sRGB byte -> linear `f32` lookup table (1 KiB, lazily initialized once).
+/// Linear value of an sRGB byte, narrowed from the shared double-precision table.
 #[inline(always)]
-fn srgb_to_linear_lut() -> &'static [f32; 256] {
-    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
-    LUT.get_or_init(|| {
-        let mut t = [0.0f32; 256];
-        for (i, slot) in t.iter_mut().enumerate() {
-            let c = (i as f32) * (1.0 / 255.0);
-            *slot = if c <= 0.04045 {
-                c * (1.0 / 12.92)
-            } else {
-                ((c + 0.055) * (1.0 / 1.055)).powf(2.4)
-            };
-        }
-        t
-    })
+fn srgb_byte_to_linear(byte: u8) -> f32 {
+    srgb_to_linear_f64()[usize::from(byte)] as f32
 }
 
 /// Exact gather-free linear `[0, 1]` -> sRGB `u8` encoder.
@@ -78,10 +66,9 @@ fn fast_cbrt_nonneg_f32(x: f32) -> f32 {
 #[inline(always)]
 #[allow(clippy::excessive_precision)]
 pub fn srgb_to_oklab(rgb: [u8; 3]) -> [f32; 3] {
-    let s2l = srgb_to_linear_lut();
-    let lr = s2l[usize::from(rgb[0])];
-    let lg = s2l[usize::from(rgb[1])];
-    let lb = s2l[usize::from(rgb[2])];
+    let lr = srgb_byte_to_linear(rgb[0]);
+    let lg = srgb_byte_to_linear(rgb[1]);
+    let lb = srgb_byte_to_linear(rgb[2]);
 
     let l_ = fast_cbrt_nonneg_f32(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
     let m_ = fast_cbrt_nonneg_f32(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
@@ -168,13 +155,14 @@ pub fn lerp_oklab_rgba(c0: [u8; 4], c1: [u8; 4], t: f32) -> [u8; 4] {
 mod tests {
     use super::*;
 
+    /// Correctly rounded `f32` of the exact (double-precision) sRGB decode.
     fn ref_srgb_to_linear(u: u8) -> f32 {
-        let c = (u as f32) * (1.0 / 255.0);
-        if c <= 0.04045 {
-            c * (1.0 / 12.92)
+        let c = f64::from(u) / 255.0;
+        (if c <= 0.04045 {
+            c / 12.92
         } else {
-            ((c + 0.055) * (1.0 / 1.055)).powf(2.4)
-        }
+            ((c + 0.055) / 1.055).powf(2.4)
+        }) as f32
     }
 
     fn ref_linear_to_srgb(c: f32) -> u8 {
@@ -189,10 +177,9 @@ mod tests {
 
     #[test]
     fn srgb_and_cbrt_luts_match_powf_reference() {
-        let s2l = srgb_to_linear_lut();
         for u in 0..=255u8 {
             assert_eq!(
-                s2l[usize::from(u)].to_bits(),
+                srgb_byte_to_linear(u).to_bits(),
                 ref_srgb_to_linear(u).to_bits()
             );
         }

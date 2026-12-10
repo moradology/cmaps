@@ -39,6 +39,7 @@ mod colormap_catalog;
 mod error;
 mod lut;
 pub mod oklab;
+mod srgb;
 
 pub use color_formula::{ColorFormula, LutThenSaturation, RgbLutRefs};
 #[cfg(feature = "catalog")]
