@@ -44,6 +44,7 @@
 #![warn(missing_docs, missing_debug_implementations, unreachable_pub)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+pub mod bivariate;
 mod color_formula;
 mod colormap;
 #[cfg(feature = "catalog")]
@@ -55,6 +56,7 @@ mod name;
 pub mod oklab;
 mod srgb;
 
+pub use bivariate::{Colormap2d, Colormap2dName, Lut2d};
 pub use color_formula::{ColorFormula, SinglePass, Transparent};
 #[cfg(feature = "json")]
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
