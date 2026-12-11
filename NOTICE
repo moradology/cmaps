@@ -38,8 +38,28 @@ attributions:
 
 5. Matplotlib colormaps (via rio-tiler)
    https://matplotlib.org/
-   License: Matplotlib License (PSF-based; https://matplotlib.org/stable/users/project/license.html)
-   Perceptual maps (viridis, magma, plasma, inferno, cividis): CC0-1.0 upstream.
+   Copyright (c) 2012- Matplotlib Development Team; All Rights Reserved
+   Matplotlib license in LICENSES/Matplotlib.txt.
+   rio-tiler sampled each map at 256 points and converted the colors to RGBA8.
+   cmaps stores these samples as per-channel byte deltas.
+   See also LICENSES/ColorBrewer.txt for the ColorBrewer notice.
+
+5a. GIST / Yorick palettes by David H. Munro (via Matplotlib)
+   Copyright (c) 1996. The Regents of the University of California.
+   All rights reserved. Full notice and disclaimer in LICENSES/Yorick.txt.
+
+5b. Wistia heatmap (via Matplotlib)
+   https://github.com/wistia/heatmap-palette
+   Copyright (c) 2014 jringenberg. MIT license in LICENSES/MIT-Wistia.txt.
+
+5c. Additional rio-tiler tables (converted to opaque RGBA8 and delta encoded)
+   cfastie: "New NDVI colormap", cfastie, August 26, 2014.
+   https://publiclab.org/notes/cfastie/08-26-2014/new-ndvi-colormap
+   rplumbo: DanSchoppe, https://github.com/cogeotiff/rio-tiler/pull/90
+   schwarzwald: wiki-schwarzwald-cont, W-j-s and Jide, 2012, via cpt-city.
+   https://commons.wikimedia.org/wiki/File:Schwarzwald-topographie.png
+   The cpt-city metadata cites https://creativecommons.org/licenses/by-sa/3.0/
+   (LICENSES/CC-BY-SA-3.0.txt). See PROVENANCE.md for open release questions.
 
 6. OKLab color space conversion (`src/oklab.rs`)
    Based on the reference algorithm by Bjorn Ottosson (MIT / public domain).

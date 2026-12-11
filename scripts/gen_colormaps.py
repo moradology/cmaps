@@ -17,7 +17,7 @@ Provenance & Licensing:
   Source package: rio-tiler 9.4.14 (BSD-3-Clause), pinned above and enforced below.
   Upstream sources bundled by rio-tiler include Matplotlib (PSF/Matplotlib),
   cmocean (MIT), ColorBrewer (Apache-2.0), and rio-tiler custom colormaps
-  (BSD-3-Clause, e.g. `cfastie`, `rplumbo`, `schwarzwald`). See `NOTICE`.
+  (`cfastie`, `rplumbo`, `schwarzwald`). See `NOTICE` and `PROVENANCE.md`.
 
 Usage (from the crate root; `uv` installs the pinned rio-tiler from the header):
   uv run scripts/gen_colormaps.py --verify   # check the committed table, write nothing
