@@ -21,23 +21,45 @@ inline metadata pins `rio-tiler==9.4.14`, and it refuses to run against any othe
 
 ## Palette families inside the 211 entries (107 base names, most with an `_r` reversed twin)
 
-Family attribution below is by upstream convention and was **not** re-verified against each
-upstream's data files; treat it as an audit checklist, not a legal conclusion.
+The embedded bytes match 166 Matplotlib tables, 42 cmocean tables and three
+historical rio-tiler tables, including all reversed entries. Reproduce with
+`uv run --python 3.12 scripts/check_palette_sources.py`. This uses [rio-tiler's sampling
+recipe](https://github.com/cogeotiff/rio-tiler/blob/9.4.14/rio_tiler/cmap_data/__init__.py)
+with Matplotlib 3.10.8 and cmocean 4.0.3. These are matching reference versions.
+The export recipe does not specify the original versions. Matching bytes alone
+cannot establish redistribution rights.
 
-| Family | Names (base, without `_r`) | Upstream license (per cogzilla `NOTICE` / upstream repos) |
+[Matplotlib's source](https://github.com/matplotlib/matplotlib/blob/v3.10.8/lib/matplotlib/_cm.py)
+credits D. A. Green (`cubehelix`), Carey Rappaport (`cmrmap`), Kenneth Moreland
+(`coolwarm`), Vega (the `tab` series), Wistia (`wistia`) and David H. Munro
+(the seven `gist_` palettes). See [LICENSES](LICENSES/README.md) for the Matplotlib,
+Yorick, Wistia and ColorBrewer notices.
+
+| Family | Names (base, without `_r`) | Source and license notes |
 |--------|----------------------------|-----------------------------------------------------------|
-| **matplotlib** sequential / perceptual | `viridis` `magma` `plasma` `inferno` `cividis` `turbo` `twilight` `twilight_shifted` | Matplotlib license (PSF-based). Note: viridis family is CC0 upstream (mpl-colormaps); `turbo` originates from Google (Apache-2.0) — confirm notice requirements. |
-| **matplotlib** classic / misc | `afmhot` `autumn` `binary` `bone` `brg` `bwr` `cmrmap` `cool` `coolwarm` `copper` `cubehelix` `flag` `gist_earth` `gist_gray` `gist_heat` `gist_ncar` `gist_rainbow` `gist_stern` `gist_yarg` `gnuplot` `gnuplot2` `gray` `hot` `hsv` `jet` `nipy_spectral` `ocean` `pink` `prism` `rainbow` `seismic` `spring` `summer` `terrain` `winter` `wistia` | Matplotlib license. `cubehelix` (D. A. Green) and `cmrmap` (C. Rappaport) are third-party algorithms/tables redistributed by matplotlib — check. |
-| **matplotlib** qualitative | `accent` `dark2` `paired` `pastel1` `pastel2` `set1` `set2` `set3` `tab10` `tab20` `tab20b` `tab20c` | Matplotlib license; `accent`…`set3` are ColorBrewer (see next row). |
+| **matplotlib** sequential / perceptual | `viridis` `magma` `plasma` `inferno` `cividis` `turbo` `twilight` `twilight_shifted` | Matplotlib distribution. Google Turbo attribution in `NOTICE`. |
+| **matplotlib** classic / misc | `afmhot` `autumn` `binary` `bone` `brg` `bwr` `cmrmap` `cool` `coolwarm` `copper` `cubehelix` `flag` `gist_earth` `gist_gray` `gist_heat` `gist_ncar` `gist_rainbow` `gist_stern` `gist_yarg` `gnuplot` `gnuplot2` `gray` `hot` `hsv` `jet` `nipy_spectral` `ocean` `pink` `prism` `rainbow` `seismic` `spring` `summer` `terrain` `winter` `wistia` | Matplotlib distribution. See the additional credits above. |
+| **matplotlib** qualitative | `accent` `dark2` `paired` `pastel1` `pastel2` `set1` `set2` `set3` `tab10` `tab20` `tab20b` `tab20c` | ColorBrewer through `set3`. The remaining four maps come via Vega. |
 | **ColorBrewer** (via matplotlib) | `blues` `brbg` `bugn` `bupu` `gnbu` `greens` `greys` `oranges` `orrd` `piyg` `prgn` `pubu` `pubugn` `puor` `purd` `purples` `rdbu` `rdgy` `rdpu` `rdylbu` `rdylgn` `reds` `spectral` `ylgn` `ylgnbu` `ylorbr` `ylorrd` (+ qualitative `accent` `dark2` `paired` `pastel1/2` `set1/2/3`) | Apache-2.0, Copyright (c) 2002 Cynthia Brewer, Mark Harrower, The Pennsylvania State University. Requires retaining the ColorBrewer attribution/notice. |
 | **cmocean** | `algae` `amp` `balance` `curl` `deep` `delta` `dense` `diff` `haline` `ice` `matter` `oxy` `phase` `rain` `solar` `speed` `tarn` `tempo` `thermal` `topo` `turbid` | MIT, Copyright (c) 2015 Kristen Thyng. |
-| **rio-tiler custom** | `cfastie` `rplumbo` `schwarzwald` | BSD-3-Clause (rio-tiler). `cfastie` / `rplumbo` / `schwarzwald` are community-contributed NDVI-style ramps; their individual upstream origins should be confirmed. |
+| **rio-tiler custom** | `cfastie` `rplumbo` `schwarzwald` | See the three source records below. |
 
-### Families checked and **not** present
+### Three additional tables
 
-* **colorcet** (CC-BY 4.0), **cmasher** (BSD-3-Clause), and **GDAL**-native colour tables are
-  *not* included in this crate's data. (Any "rio-tiler/GDAL" ramps are only those inherited via
-  rio-tiler above.) If any of these are added later, update this file.
+All three match the [historical rio-tiler text tables](https://github.com/cogeotiff/rio-tiler/tree/59514ff8b1f15d4941ea2c8bcd31b44a153d774c/rio_tiler/cmap)
+after dropping the initial black row and adding opaque alpha. The verifier downloads
+these three files from that commit.
+
+- `cfastie` credits [New NDVI colormap](https://github.com/publiclab/publiclab-archive/blob/f522bd0704755aef6259bfc9d301cf03aff2d3b0/notes/cfastie/08-26-2014/new-ndvi-colormap.md)
+  by cfastie. [Public Lab's policy](https://github.com/publiclab/publiclab-archive/blob/f522bd0704755aef6259bfc9d301cf03aff2d3b0/wiki/licenses.md)
+  describes CC BY-SA. The original 2014 LUT attachment and its specific terms
+  still need verification.
+- `rplumbo` was contributed by [DanSchoppe in rio-tiler PR 90](https://github.com/cogeotiff/rio-tiler/pull/90).
+- `schwarzwald` credits cpt-city's `wiki-schwarzwald-cont`. The [palette directory's
+  attribution record](https://github.com/qgis/QGIS/blob/12b5a43ac32e71cb4f34a543da7097d489d87f4d/resources/cpt-city-qgis-min/wkp/schwarzwald/COPYING.xml)
+  names W-j-s and Jide (2012) and cites CC BY-SA 3.0 Unported. See
+  [the terrain map](https://commons.wikimedia.org/wiki/File:Schwarzwald-topographie.png)
+  and `LICENSES/CC-BY-SA-3.0.txt`.
 
 ## Code-level (non-data) items
 
@@ -50,10 +72,12 @@ upstream's data files; treat it as an audit checklist, not a legal conclusion.
 * `oklab` module implements Björn Ottosson's OKLab transform (public domain / MIT, per the
   author's reference implementation).
 
-## Pre-release checklist
+## Remaining release review
 
-- [ ] Confirm per-family licenses above against upstream sources at the pinned versions.
-- [x] Ship full upstream texts in `LICENSES/`: rio-tiler BSD-3-Clause, Apache-2.0 (ColorBrewer,
-      Turbo), MIT (cmocean, color-operations), with attribution in `NOTICE`.
-- [ ] Matplotlib license (PSF-based) is referenced by URL in `NOTICE` but its text is not shipped.
-- [x] Crate `license` is the compound `MIT AND BSD-3-Clause AND Apache-2.0`.
+Keep [#8](https://github.com/moradology/cmaps/issues/8) open pending these decisions.
+
+- [ ] Confirm the terms for the original `cfastie` LUT and review the share-alike
+      sources for `cfastie` and `schwarzwald` before distributing the palette data.
+- [ ] Review any additional source-specific conditions for Matplotlib's third-party palettes.
+- [ ] Reconcile `Cargo.toml` with the final catalog and license review. Its current
+      expression omits terms identified above.
