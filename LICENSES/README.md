@@ -6,6 +6,8 @@ See `../NOTICE` for attribution and `../PROVENANCE.md` for the per-palette break
 | File | Covers |
 |------|--------|
 | `BSD-3-Clause-rio-tiler.txt` | `rio-tiler` colormap export (`src/colormaps_all.bin`); verbatim from <https://github.com/cogeotiff/rio-tiler/blob/9.4.14/LICENSE> |
+| `BSD-3-Clause-Vega.txt` | [Vega v2.6.5](https://github.com/vega/vega/blob/v2.6.5/LICENSE) categorical scales referenced by Matplotlib |
+| `BSD-3-Clause-D3.txt` | [D3 v3.5.17](https://github.com/d3/d3/blob/v3.5.17/LICENSE) color tables for those scales |
 | `Apache-2.0.txt` | ColorBrewer and Google Turbo palettes (via matplotlib / rio-tiler); SPDX `Apache-2.0` text |
 | `MIT-cmocean.txt` | cmocean palettes; verbatim from <https://github.com/matplotlib/cmocean/blob/v4.0.3/LICENSE.txt> |
 | `MIT-color-operations.txt` | `tests/data/color_formula_rio.txt` vectors (color-operations / rio-color); verbatim from <https://github.com/vincentsarago/color-operations/blob/main/LICENSE> |

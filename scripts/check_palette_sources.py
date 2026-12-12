@@ -10,6 +10,7 @@ to NumPy binaries. See PROVENANCE.md for credits and unresolved rights.
 """
 
 import io
+import re
 from collections import Counter
 from urllib.request import urlopen
 
@@ -32,6 +33,42 @@ def custom_table(name):
     return np.column_stack((rgb[1:], np.full(256, 255)))
 
 
+def check_additional_references(blob, names):
+    # Compare data only. Neither reference is an input to the catalog generator.
+    lut_url = (
+        "https://raw.githubusercontent.com/nedhorning/PhotoMonitoringPlugin/"
+        "32dd9826e5c639087857c68f5f1e8fd036d7c802/downloads/luts/NDVI_VGYRM.lut"
+    )
+    with urlopen(lut_url, timeout=30) as response:
+        rgb = np.frombuffer(response.read(), dtype=np.uint8).reshape(3, 256).T
+    if np.count_nonzero(rgb == 0) != 98:
+        raise SystemExit("Unexpected zero count in the Fiji NDVI_VGYRM LUT")
+    rgba = np.column_stack((np.maximum(rgb, 1), np.full(256, 255)))
+    check_table(blob, names.index("cfastie"), rgba, "Fiji NDVI_VGYRM")
+
+    d3_url = "https://raw.githubusercontent.com/d3/d3/v3.5.17/src/scale/category.js"
+    with urlopen(d3_url, timeout=30) as response:
+        source = response.read().decode()
+    for suffix in ("10", "20", "20b", "20c"):
+        match = re.search(rf"var d3_category{suffix} = \[(.*?)\]", source, re.S)
+        if not match:
+            raise SystemExit(f"Missing D3 category{suffix}")
+        colors = re.findall(r"0x([0-9a-f]{6})", match[1])
+        for reverse in (False, True):
+            name = "tab" + suffix + ("_r" if reverse else "")
+            values = ["#" + color for color in colors]
+            if reverse:
+                values.reverse()
+            cmap = matplotlib.colors.ListedColormap(values)
+            rgba = (cmap(np.linspace(0, 1, 256)) * 255).astype("uint8")
+            check_table(blob, names.index(name), rgba, f"D3 {name}")
+
+
+def check_table(blob, index, table, source):
+    if encode_planar_delta(table.tolist()) != blob[index * 1024 : (index + 1) * 1024]:
+        raise SystemExit(f"Source mismatch for {source}")
+
+
 def main():
     sources = {
         "Matplotlib": {n.lower(): matplotlib.colormaps[n] for n in matplotlib.colormaps},
@@ -52,9 +89,9 @@ def main():
             if family is None:
                 raise SystemExit(f"No source for {name}")
             table = (sources[family][name](samples) * 255).astype("uint8")
-        if encode_planar_delta(table.tolist()) != blob[index * 1024 : (index + 1) * 1024]:
-            raise SystemExit(f"Source mismatch for {name} ({family})")
+        check_table(blob, index, table, f"{name} ({family})")
         counts[family] += 1
+    check_additional_references(blob, names)
     print(f"Matched {len(names)} tables: {dict(counts)}")
 
 

@@ -55,14 +55,30 @@ attributions:
 5c. Additional rio-tiler tables (converted to opaque RGBA8 and delta encoded)
    cfastie: "New NDVI colormap", cfastie, August 26, 2014.
    https://publiclab.org/notes/cfastie/08-26-2014/new-ndvi-colormap
+   The Public Lab site template at the time of the LUT upload indicated
+   CC BY-SA 3.0 Unported. See PROVENANCE.md for the attachment review.
    rplumbo: DanSchoppe, https://github.com/cogeotiff/rio-tiler/pull/90
    schwarzwald: wiki-schwarzwald-cont, W-j-s and Jide, 2012, via cpt-city.
    https://commons.wikimedia.org/wiki/File:Schwarzwald-topographie.png
    The cpt-city metadata cites https://creativecommons.org/licenses/by-sa/3.0/
    (LICENSES/CC-BY-SA-3.0.txt). See PROVENANCE.md for open release questions.
 
+5d. tab10, tab20, tab20b, tab20c and reversed maps (via Matplotlib)
+   Vega 2.6.5 uses the D3 category scales. Both BSD notices are included.
+   Vega: Copyright (c) 2013, Trifacta Inc.
+   Copyright (c) 2015, University of Washington Interactive Data Lab
+   https://github.com/vega/vega/tree/v2.6.5 — LICENSES/BSD-3-Clause-Vega.txt
+   D3: Copyright (c) 2010-2016, Michael Bostock
+   https://github.com/d3/d3/tree/v3.5.17 — LICENSES/BSD-3-Clause-D3.txt
+
 6. OKLab color space conversion (`src/oklab.rs`)
    Based on the reference algorithm by Bjorn Ottosson (MIT / public domain).
    https://bottosson.github.io/posts/oklab/
+
+7. Bivariate schemes (src/bivariate.rs)
+   joshua_stevens and teal_magenta credit Joshua Stevens,
+   "Bivariate Choropleth Maps: A How-to Guide".
+   https://www.joshuastevens.net/cartography/make-a-bivariate-choropleth-map/
+   cmaps generates 256 × 256 tables from four corner colors in OKLab.
 
 See PROVENANCE.md for the per-palette family breakdown.

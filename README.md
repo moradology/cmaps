@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Binary size:** the embedded table (`colormaps_all.bin`) adds ~216 KiB of static data to your binary in exchange for zero runtime decompression (no `flate2` dependency). It sits behind the default-on `catalog` feature; build with `default-features = false` to drop it.
 - **`serde_json` dependency:** only with the opt-in `json` feature (`features = ["json"]`), which provides `CustomColormap::from_json` / `from_json_value` (capped at 1 MiB and 4096 entries). Without it the crate has no dependencies.
 - **MSRV:** Rust 1.88. CI covers x86_64 and aarch64 Linux plus `wasm32-unknown-unknown` with `--all-features` and `--no-default-features`.
-- **License review pending:** the code is MIT, but the palette values derive from upstream projects (`matplotlib`, `cmocean`, ColorBrewer, `rio-tiler`). See [PROVENANCE.md](PROVENANCE.md)—review the share-alike sources for `schwarzwald` and `cfastie` and reconcile package metadata before publication.
+- **License review pending:** the code is MIT, but the palette values derive from upstream projects (`matplotlib`, `cmocean`, ColorBrewer, `rio-tiler`). Before publication, review the share-alike terms for `schwarzwald` and `cfastie`, check the bivariate sources and reconcile the package metadata. See [PROVENANCE.md](PROVENANCE.md). Disabling `catalog` drops the 211 tables from the build. The source archive still ships them, and bivariate presets remain available.
 
 ## License
 

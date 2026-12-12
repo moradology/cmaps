@@ -44,6 +44,14 @@ Yorick, Wistia and ColorBrewer notices.
 | **cmocean** | `algae` `amp` `balance` `curl` `deep` `delta` `dense` `diff` `haline` `ice` `matter` `oxy` `phase` `rain` `solar` `speed` `tarn` `tempo` `thermal` `topo` `turbid` | MIT, Copyright (c) 2015 Kristen Thyng. |
 | **rio-tiler custom** | `cfastie` `rplumbo` `schwarzwald` | See the three source records below. |
 
+### Categorical palettes from Vega and D3
+
+[Vega 2.6.5](https://github.com/vega/vega/blob/v2.6.5/src/core/config.js#L101-L104)
+uses D3 for its four category scales. The [D3 3.5.17 color lists](https://github.com/d3/d3/blob/v3.5.17/src/scale/category.js)
+reproduce all eight `tab10`, `tab20`, `tab20b`, `tab20c` and reversed tables
+when sampled as Matplotlib listed colormaps. These are reference versions.
+Both BSD notices are included in [LICENSES](LICENSES/README.md).
+
 ### Three additional tables
 
 All three match the [historical rio-tiler text tables](https://github.com/cogeotiff/rio-tiler/tree/59514ff8b1f15d4941ea2c8bcd31b44a153d774c/rio_tiler/cmap)
@@ -51,15 +59,31 @@ after dropping the initial black row and adding opaque alpha. The verifier downl
 these three files from that commit.
 
 - `cfastie` credits [New NDVI colormap](https://github.com/publiclab/publiclab-archive/blob/f522bd0704755aef6259bfc9d301cf03aff2d3b0/notes/cfastie/08-26-2014/new-ndvi-colormap.md)
-  by cfastie. [Public Lab's policy](https://github.com/publiclab/publiclab-archive/blob/f522bd0704755aef6259bfc9d301cf03aff2d3b0/wiki/licenses.md)
-  describes CC BY-SA. The original 2014 LUT attachment and its specific terms
-  still need verification.
+  by cfastie. The note was updated to link `NDVI_VGYRM.lut`. [Attachment 7012](https://github.com/publiclab/publiclab-archive/blob/f522bd0704755aef6259bfc9d301cf03aff2d3b0/i/7012.md)
+  records the upload on September 24, 2014. [Public Lab's site template that day](https://github.com/publiclab/plots2/blob/20cec2c0e1eac2ec718730b6d3a1c415e5407963/app/views/layouts/application.html.erb#L306-L310)
+  specified CC BY-SA 3.0 Unported by default and allowed marked exceptions.
+  The archive record contains a path, without the original file or separate terms.
+
+  The note mentions sharing the LUT with the Fiji plugin. Its [same-name LUT](https://github.com/nedhorning/PhotoMonitoringPlugin/blob/32dd9826e5c639087857c68f5f1e8fd036d7c802/downloads/luts/NDVI_VGYRM.lut)
+  matches all 256 RGB entries after raising 98 zero channel values to one.
+  The verifier above checks this comparison. The [plugin's GPL statement](https://github.com/nedhorning/PhotoMonitoringPlugin/blob/32dd9826e5c639087857c68f5f1e8fd036d7c802/README.md)
+  describes the plugin. This comparison does not establish which terms apply
+  to the original attachment.
 - `rplumbo` was contributed by [DanSchoppe in rio-tiler PR 90](https://github.com/cogeotiff/rio-tiler/pull/90).
 - `schwarzwald` credits cpt-city's `wiki-schwarzwald-cont`. The [palette directory's
   attribution record](https://github.com/qgis/QGIS/blob/12b5a43ac32e71cb4f34a543da7097d489d87f4d/resources/cpt-city-qgis-min/wkp/schwarzwald/COPYING.xml)
   names W-j-s and Jide (2012) and cites CC BY-SA 3.0 Unported. See
   [the terrain map](https://commons.wikimedia.org/wiki/File:Schwarzwald-topographie.png)
   and `LICENSES/CC-BY-SA-3.0.txt`.
+
+## Bivariate palettes
+
+[`src/bivariate.rs`](src/bivariate.rs) generates four tables from corner colors
+using bilinear interpolation in OKLab. These presets are compiled independently
+of the `catalog` feature. The source credits `joshua_stevens` and `teal_magenta`
+to [Joshua Stevens' guide](https://www.joshuastevens.net/cartography/make-a-bivariate-choropleth-map/),
+which offers the example schemes for use. The source gives no origin for the
+`blue_orange` and `purple_green` corners.
 
 ## Code-level (non-data) items
 
@@ -79,5 +103,7 @@ Keep [#8](https://github.com/moradology/cmaps/issues/8) open pending these decis
 - [ ] Confirm the terms for the original `cfastie` LUT and review the share-alike
       sources for `cfastie` and `schwarzwald` before distributing the palette data.
 - [ ] Review any additional source-specific conditions for Matplotlib's third-party palettes.
+- [ ] Confirm the origin of the two uncredited bivariate presets and the terms
+      for distributing the Stevens-derived corner colors.
 - [ ] Reconcile `Cargo.toml` with the final catalog and license review. Its current
       expression omits terms identified above.
