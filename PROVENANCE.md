@@ -46,7 +46,7 @@ Yorick, Wistia and ColorBrewer notices.
 
 ### Categorical palettes from Vega and D3
 
-[Vega 2.6.5](https://github.com/vega/vega/blob/v2.6.5/src/core/config.js#L97-L100)
+[Vega 2.6.5](https://github.com/vega/vega/blob/v2.6.5/src/core/config.js#L101-L104)
 uses D3 for its four category scales. The [D3 3.5.17 color lists](https://github.com/d3/d3/blob/v3.5.17/src/scale/category.js)
 reproduce all eight `tab10`, `tab20`, `tab20b`, `tab20c` and reversed tables
 when sampled as Matplotlib listed colormaps. These are reference versions.
