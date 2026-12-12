@@ -311,8 +311,17 @@ fn fuzz_gray(lo: f64, hi: f64, probes: &[Key]) {
         );
         if stops.len() == 2 {
             let (k0, k1) = (stops[0].0, stops[1].0);
-            // Halved: the span of two finite f64 stops can overflow.
-            let w = ((x / 2.0 - k0 / 2.0) / (k1 / 2.0 - k0 / 2.0)).clamp(0.0, 1.0);
+            // Halving a subnormal span can collapse distinct stops to zero.
+            // Scale only when subtracting the endpoints would overflow.
+            let w = if x <= k0 {
+                0.0
+            } else if x >= k1 {
+                1.0
+            } else if (k1 - k0).is_finite() {
+                (x - k0) / (k1 - k0)
+            } else {
+                (x / 2.0 - k0 / 2.0) / (k1 / 2.0 - k0 / 2.0)
+            };
             let w = if increasing { w } else { 1.0 - w };
             let want = (w * 255.0).round();
             assert!(

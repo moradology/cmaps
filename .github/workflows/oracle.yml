@@ -3,6 +3,7 @@ name: Oracle
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   schedule:
     - cron: "0 6 * * 1"
@@ -24,3 +25,21 @@ jobs:
       # Replay them against cmaps.
       - run: cargo test --test apply_cmap_oracle
       - run: cargo test --lib color_formula::rio_tests
+  release-check:
+    name: Verify release candidate
+    needs: rio-tiler
+    if: always() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: thales
+    permissions:
+      contents: read
+    steps:
+      - name: Require a successful differential oracle on this revision
+        env:
+          RESULT: ${{ needs.rio-tiler.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify the registry package without publishing
+        run: cargo publish --dry-run
