@@ -100,8 +100,12 @@ fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
 #[inline(never)]
 #[allow(clippy::excessive_precision)]
 fn oklab_overflow_to_srgb(g_gray: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
+    if !(dl.is_finite() && dm.is_finite() && ds.is_finite()) {
+        let g = linear_to_srgb_ch(g_gray);
+        return [g, g, g];
+    }
     let scale = dl.abs().max(dm.abs()).max(ds.abs());
-    if !scale.is_finite() || scale == 0.0 {
+    if scale == 0.0 {
         let g = linear_to_srgb_ch(g_gray);
         return [g, g, g];
     }
@@ -185,11 +189,32 @@ fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
     ]
 }
 
+/// Cold fallback when extreme finite OKLab `(a, b)` overflows `ab_to_lms_offsets` in `f32`:
+/// normalize `(a, b)` to unit max-norm first so the asymptotic chromatic direction is preserved
+/// instead of collapsing to neutral gray.
+#[cold]
+#[inline(never)]
+fn oklab_extreme_ab_to_srgb(l_new: f32, a: f32, b: f32) -> [u8; 3] {
+    if l_new <= 0.0 || l_new.is_nan() {
+        return [0, 0, 0];
+    }
+    if l_new >= 1.0 {
+        return [255, 255, 255];
+    }
+    let ab_scale = a.abs().max(b.abs());
+    let [dl, dm, ds] = ab_to_lms_offsets(a / ab_scale, b / ab_scale);
+    let g_gray = (l_new * l_new * l_new).clamp(0.0, 1.0);
+    oklab_overflow_to_srgb(g_gray, dl, dm, ds)
+}
+
 /// Convert OKLab `[L, a, b]` to gamut-clipped sRGB bytes.
 #[inline(always)]
 pub fn oklab_to_srgb(lab: [f32; 3]) -> [u8; 3] {
     let [l, a, b] = lab;
     let [dl, dm, ds] = ab_to_lms_offsets(a, b);
+    if !(dl.is_finite() && dm.is_finite() && ds.is_finite()) && a.is_finite() && b.is_finite() {
+        return oklab_extreme_ab_to_srgb(l, a, b);
+    }
     oklab_plan_to_srgb(l, dl, dm, ds)
 }
 
@@ -318,5 +343,39 @@ mod tests {
             max_rel = max_rel.max(rel);
         }
         assert!(max_rel < 1e-6, "fast_cbrt max rel err {max_rel:e} >= 1e-6");
+    }
+
+    #[test]
+    fn extreme_finite_chroma_matches_asymptotic_direction_and_nan_falls_back_to_gray() {
+        let dirs: [(f32, f32); 8] = [
+            (1.0, 0.0),
+            (-1.0, 0.0),
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (-1.0, -1.0),
+        ];
+        for l in [0.5_f32, 0.6_f32] {
+            for &(da, db) in &dirs {
+                let want = oklab_to_srgb([l, da * 1e4, db * 1e4]);
+                for scale in [3.0e38_f32, f32::MAX] {
+                    assert_eq!(
+                        oklab_to_srgb([l, da * scale, db * scale]),
+                        want,
+                        "l={l} dir=({da},{db}) scale={scale:e}"
+                    );
+                }
+            }
+        }
+        // Lightness endpoints still clamp to black/white even at extreme finite chroma.
+        assert_eq!(oklab_to_srgb([0.0, 0.0, f32::MAX]), [0, 0, 0]);
+        assert_eq!(oklab_to_srgb([1.0, 0.0, f32::MAX]), [255, 255, 255]);
+
+        // Non-finite chroma (NaN or Inf) still falls back to neutral gray at L.
+        let gray = oklab_to_srgb([0.5, 0.0, 0.0]);
+        assert_eq!(oklab_to_srgb([0.5, f32::NAN, 1e38]), gray);
+        assert_eq!(oklab_to_srgb([0.5, 0.0, f32::INFINITY]), gray);
     }
 }

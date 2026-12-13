@@ -162,7 +162,6 @@ fn bivariate_lut2d_lookup_half_cell_boundary_45() {
 /// Regression oracle for #37: `oklab_to_srgb` must not collapse extreme finite chroma
 /// (`|b| > 2.635e38`) to neutral gray when `ab_to_lms_offsets` overflows `f32`.
 #[test]
-#[ignore = "tracks #37: oklab_to_srgb collapses extreme finite chroma to neutral gray"]
 fn oklab_extreme_finite_chroma_preserves_hue_37() {
     let rgb = cmaps::oklab::oklab_to_srgb([0.6, 0.0, 3.0e38_f32]);
     assert!(
