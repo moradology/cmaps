@@ -93,11 +93,57 @@ fn ab_to_lms_offsets(a: f32, b: f32) -> [f32; 3] {
     ]
 }
 
+/// Cold fallback when large finite OKLab chroma `(dl, dm, ds)` overflows `f32` cubing:
+/// normalize `(dl, dm, ds)` to unit scale so `(l_p^3, m_p^3, s_p^3)` gives the exact asymptotic
+/// direction and intersect the ray from `(g_gray, g_gray, g_gray)` with `[0, 1]^3`.
+#[cold]
+#[inline(never)]
+#[allow(clippy::excessive_precision)]
+fn oklab_overflow_to_srgb(g_gray: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
+    let scale = dl.abs().max(dm.abs()).max(ds.abs());
+    if !scale.is_finite() || scale == 0.0 {
+        let g = linear_to_srgb_ch(g_gray);
+        return [g, g, g];
+    }
+    let l_p = dl / scale;
+    let m_p = dm / scale;
+    let s_p = ds / scale;
+    let l3 = l_p * l_p * l_p;
+    let m3 = m_p * m_p * m_p;
+    let s3 = s_p * s_p * s_p;
+    let dr = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
+    let dg = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
+    let db = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
+    let mut t = f32::INFINITY;
+    for d in [dr, dg, db] {
+        if d < 0.0 {
+            t = t.min(g_gray / (-d));
+        } else if d > 0.0 {
+            t = t.min((1.0 - g_gray) / d);
+        }
+    }
+    if !t.is_finite() {
+        t = 0.0;
+    }
+    [
+        linear_to_srgb_ch(g_gray + t * dr),
+        linear_to_srgb_ch(g_gray + t * dg),
+        linear_to_srgb_ch(g_gray + t * db),
+    ]
+}
+
 /// Reconstruct sRGB from a modulated OKLab lightness `l_new` and pre-multiplied `(dl, dm, ds)`
 /// chroma offsets, with smooth radial linear-sRGB gamut preservation.
 #[inline(always)]
 #[allow(clippy::excessive_precision)]
 fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
+    if l_new <= 0.0 || l_new.is_nan() {
+        return [0, 0, 0];
+    }
+    if l_new >= 1.0 {
+        return [255, 255, 255];
+    }
+
     let l_p = l_new + dl;
     let m_p = l_new + dm;
     let s_p = l_new + ds;
@@ -113,6 +159,9 @@ fn oklab_plan_to_srgb(l_new: f32, dl: f32, dm: f32, ds: f32) -> [u8; 3] {
     // Radial linear-sRGB gamut clip toward neutral gray at the target lightness L'.
     // Only min(r,g,b) can tighten the lower face (< 0) and only max(r,g,b) can tighten (> 1).
     let g_gray = (l_new * l_new * l_new).clamp(0.0, 1.0);
+    if !or.is_finite() || !og.is_finite() || !ob.is_finite() {
+        return oklab_overflow_to_srgb(g_gray, dl, dm, ds);
+    }
     let mut t = 1.0f32;
     let c_min = or.min(og).min(ob);
     if c_min < 0.0 {

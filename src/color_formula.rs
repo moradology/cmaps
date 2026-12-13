@@ -585,7 +585,10 @@ fn apply_lch_saturation([r, g, b]: [u8; 3], sat: f64, lin_lut: &[f64; 256]) -> [
     let x = ((rl * 0.4124564) + (gl * 0.3575761) + (bl * 0.1804375)) / XN;
     let y = (rl * 0.2126729) + (gl * 0.7151522) + (bl * 0.0721750);
     let z = ((rl * 0.0193339) + (gl * 0.1191920) + (bl * 0.9503041)) / ZN;
-    // XYZ -> Lab, chroma scaled
+    // XYZ -> Lab, chroma scaled.
+    // Every 8-bit sRGB triple already reaches its exact {0, 255} asymptotic saturation limit
+    // well before `1e50`; capping prevents `lab_f_inv` cubic overflow and `inf - inf = NaN`.
+    let sat = sat.min(1e50);
     let (fx, fy, fz) = (lab_f(x), lab_f(y), lab_f(z));
     let l = 116.0 * fy - 16.0;
     let a = 500.0 * (fx - fy) * sat;
