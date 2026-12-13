@@ -174,7 +174,6 @@ fn oklab_extreme_finite_chroma_preserves_hue_37() {
 /// cancels `inner` to `0.0` at `x = 1.0`, returning `+inf` -> `255` instead of matching
 /// `color-operations 0.4.0` + NumPy (`0`).
 #[test]
-#[ignore = "tracks #46: negative sigmoidal contrast <= -80 cancels inner to 0.0 at x=1.0, diverging from color-operations"]
 fn color_formula_sigmoidal_negative_80_endpoint_parity_46() {
     let formula = cmaps::ColorFormula::parse("sigmoidal rgb -80 0.5").unwrap();
     let got = formula.apply([255, 255, 255]);
