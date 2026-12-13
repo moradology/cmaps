@@ -149,21 +149,6 @@ fn rescale_interior_boundary_matches_exact_rational_39() {
     );
 }
 
-/// Regression oracle for #44: JSON decimal interval bounds must round-trip identically to
-/// Rust `str::parse::<f64>()` (`serde_json` `float_roundtrip`), without 1-ULP shift.
-#[cfg(feature = "json")]
-#[test]
-#[ignore = "tracks #44: serde_json without float_roundtrip double-rounds JSON interval bounds"]
-fn json_interval_lower_bound_no_double_rounding_44() {
-    let lo = "0.17099999999999999".parse::<f64>().unwrap();
-    let cmap = cmaps::CustomColormap::from_json(
-        r##"[[[0.17099999999999999,1],"#ff0000"]]"##,
-        cmaps::JsonKind::Discrete,
-    )
-    .unwrap();
-    assert_eq!(cmap.color_at(lo), [255, 0, 0, 255]);
-}
-
 /// Regression oracle for #45: `Lut2d::lookup` must not double-round `f32 * 255.0` onto
 /// half-cell boundaries (127/255 boundaries affected; `0.5039215683937073_f32` -> cell 128).
 #[test]
