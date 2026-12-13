@@ -446,6 +446,9 @@ fn lerp_stops_srgb(stops: &[(f64, [u8; 4])], x: f64) -> [u8; 4] {
         return stops[0].1;
     }
     let ((k0, c0), (k1, c1)) = (stops[hi - 1], stops[hi]);
+    if x == k1 {
+        return c1;
+    }
     let t = ratio(x, k0, k1).clamp(0.0, 1.0) as f32;
     std::array::from_fn(|ch| lerp_ch(c0[ch], c1[ch], t))
 }
@@ -466,6 +469,9 @@ fn lerp_stops_oklab(stops: &[(f64, [u8; 4])], lab: &[[f32; 3]], x: f64) -> [u8; 
         return stops[0].1;
     }
     let ((k0, c0), (k1, c1)) = (stops[hi - 1], stops[hi]);
+    if x == k1 {
+        return c1;
+    }
     let t = ratio(x, k0, k1).clamp(0.0, 1.0) as f32;
     let (p, q) = (lab[hi - 1], lab[hi]);
     let [r, g, b] = crate::oklab::oklab_to_srgb(std::array::from_fn(|k| p[k] + t * (q[k] - p[k])));

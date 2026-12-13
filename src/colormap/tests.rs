@@ -390,3 +390,40 @@ fn rescale_preserves_exact_division_for_discrete_palette_selection() {
     cmap.apply_f32_rescaled(&[84.0], rev, &mut batch);
     assert_eq!(batch[0], c51);
 }
+
+#[test]
+fn linear_stops_return_exact_rgba_at_interior_stops_in_srgb_and_oklab() {
+    // High-contrast outer stops surrounding arbitrary interior colors test exact stop recovery
+    // without srgb -> oklab -> srgb round-trip or f32 lerp drift.
+    let interior_colors = [
+        [0, 0, 0, 0],
+        [1, 2, 3, 4],
+        [127, 64, 193, 200],
+        [254, 1, 128, 255],
+        [255, 255, 255, 128],
+    ];
+    for space in [ColormapSpace::Srgb, ColormapSpace::Oklab] {
+        for &mid in &interior_colors {
+            let cmap = CustomColormap::linear(
+                [
+                    (0.0, [255, 0, 255, 255]),
+                    (0.5, mid),
+                    (1.0, [0, 255, 0, 255]),
+                ],
+                space,
+            )
+            .unwrap();
+            assert_eq!(cmap.color_at(0.0), [255, 0, 255, 255], "space={space:?}");
+            assert_eq!(
+                cmap.color_at(0.5),
+                mid,
+                "interior stop drifted for {mid:?} in {space:?}"
+            );
+            assert_eq!(cmap.color_at(1.0), [0, 255, 0, 255], "space={space:?}");
+
+            let mut out = [[0u8; 4]; 3];
+            cmap.apply_f32(&[0.0, 0.5, 1.0], &mut out);
+            assert_eq!(out, [[255, 0, 255, 255], mid, [0, 255, 0, 255]]);
+        }
+    }
+}
