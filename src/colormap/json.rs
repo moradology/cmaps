@@ -2,7 +2,9 @@
 
 use super::{ColormapSpace, CustomColormap};
 use crate::error::{ColormapError, ColormapErrorKind};
+use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
+use std::fmt;
 
 /// How to read a TiTiler custom colormap JSON document.
 ///
@@ -80,12 +82,187 @@ fn shown(k: &str) -> std::borrow::Cow<'_, str> {
 
 const COLOR_FORMS: &str = "expected [r,g,b(,a)] or #rgb(a)/#rrggbb(aa)";
 
+const BAD_CONTAINER_MSG: &str = "colormap JSON must be an object {key: color} or an interval \
+     array [[[min, max], color], ...]";
+
+/// Top-level JSON document deserialized directly in source order so numerically equivalent
+/// object keys (e.g. `"1"` and `"01"`, or `"1"` and `"1.0"`) follow last-wins source order
+/// regardless of whether `serde_json/preserve_order` is enabled.
+enum RawDocument {
+    Object {
+        entries: Vec<(String, Value)>,
+        total: usize,
+    },
+    Array {
+        items: Vec<Value>,
+        total: usize,
+    },
+    Other,
+}
+
+impl<'de> Deserialize<'de> for RawDocument {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DocVisitor;
+
+        impl<'de> Visitor<'de> for DocVisitor {
+            type Value = RawDocument;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object or array")
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(RawDocument::Other)
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(RawDocument::Other)
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(RawDocument::Other)
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(RawDocument::Other)
+            }
+
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(RawDocument::Other)
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(RawDocument::Other)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut items = Vec::new();
+                let mut total = 0usize;
+                while total < CustomColormap::MAX_ENTRIES {
+                    let Some(item) = seq.next_element::<Value>()? else {
+                        return Ok(RawDocument::Array { items, total });
+                    };
+                    items.push(item);
+                    total += 1;
+                }
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    total += 1;
+                }
+                Ok(RawDocument::Array { items, total })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut entries = Vec::new();
+                let mut total = 0usize;
+                while total < CustomColormap::MAX_ENTRIES {
+                    let Some((k, v)) = map.next_entry::<String, Value>()? else {
+                        return Ok(RawDocument::Object { entries, total });
+                    };
+                    entries.push((k, v));
+                    total += 1;
+                }
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
+                    total += 1;
+                }
+                Ok(RawDocument::Object { entries, total })
+            }
+        }
+
+        deserializer.deserialize_any(DocVisitor)
+    }
+}
+
+fn check_entry_count(len: usize) -> Result<(), ColormapError> {
+    if len == 0 {
+        return Err(ColormapError::new(
+            ColormapErrorKind::Empty,
+            "colormap JSON must contain at least one entry",
+        ));
+    }
+    if len > CustomColormap::MAX_ENTRIES {
+        return Err(ColormapError::new(
+            ColormapErrorKind::TooManyEntries,
+            format!(
+                "colormap has {len} entries (max {})",
+                CustomColormap::MAX_ENTRIES
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_object_entries<'a>(
+    entries: impl Iterator<Item = (&'a str, &'a Value)>,
+    kind: JsonKind,
+) -> Result<CustomColormap, ColormapError> {
+    match kind {
+        JsonKind::Discrete => {
+            let parsed = entries
+                .map(|(k, c)| {
+                    let key = k.trim().parse::<i64>().map_err(|_| {
+                        invalid_entry(format!(
+                            "invalid discrete colormap key '{}': expected an integer",
+                            shown(k)
+                        ))
+                    })?;
+                    let rgba = parse_rgba(c).ok_or_else(|| {
+                        invalid_entry(format!(
+                            "invalid color for colormap key '{}': {COLOR_FORMS}",
+                            shown(k)
+                        ))
+                    })?;
+                    Ok((key, rgba))
+                })
+                .collect::<Result<Vec<_>, ColormapError>>()?;
+            CustomColormap::discrete(parsed)
+        }
+        JsonKind::Linear(space) => {
+            let stops = entries
+                .map(|(k, c)| {
+                    let key = k
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|key| key.is_finite())
+                        .ok_or_else(|| {
+                            invalid_entry(format!(
+                                "invalid linear colormap stop key '{}': expected a finite number",
+                                shown(k)
+                            ))
+                        })?;
+                    let rgba = parse_rgba(c).ok_or_else(|| {
+                        invalid_entry(format!(
+                            "invalid color for colormap stop '{}': {COLOR_FORMS}",
+                            shown(k)
+                        ))
+                    })?;
+                    Ok((key, rgba))
+                })
+                .collect::<Result<Vec<_>, ColormapError>>()?;
+            CustomColormap::linear(stops, space)
+        }
+    }
+}
+
+fn parse_interval_array(arr: &[Value]) -> Result<CustomColormap, ColormapError> {
+    let spans = arr
+        .iter()
+        .map(parse_interval)
+        .collect::<Result<Vec<_>, ColormapError>>()?;
+    CustomColormap::intervals(spans)
+}
+
 impl CustomColormap {
     /// Largest custom colormap JSON text accepted by [`Self::from_json`] (1 MiB).
     pub const MAX_JSON_BYTES: usize = 1 << 20;
 
     /// Parse a TiTiler custom JSON colormap: an object of `{"key": color}` (discrete, or a
     /// linear ramp with [`JsonKind::Linear`]) or an array of `[[min, max], color]` intervals.
+    ///
+    /// Object entries are read in JSON source order, so when duplicate or numerically equivalent
+    /// keys appear (for example `"1"` and `"01"`, or `"1"` and `"1.0"`), the last entry in the
+    /// document wins. Every entry is validated and counted toward [`Self::MAX_ENTRIES`] before
+    /// de-duplication, matching [`Self::discrete`] and [`Self::linear`].
     ///
     /// Errors, by [`ColormapErrorKind`]: `TooLarge` for text over [`Self::MAX_JSON_BYTES`]
     /// (checked before parsing), `InvalidJson` for malformed JSON or a document that is
@@ -120,96 +297,68 @@ impl CustomColormap {
                 ),
             ));
         }
-        let value: Value = serde_json::from_str(s).map_err(|e| {
+        // Reject non-container documents before `RawDocument::deserialize` so a downstream
+        // `serde_json/arbitrary_precision` feature cannot route JSON numbers into `visit_map`.
+        let first = s
+            .trim_start_matches([' ', '\t', '\r', '\n'])
+            .as_bytes()
+            .first()
+            .copied();
+        if !matches!(first, Some(b'{' | b'[')) {
+            serde_json::from_str::<IgnoredAny>(s).map_err(|e| {
+                ColormapError::new(
+                    ColormapErrorKind::InvalidJson,
+                    format!("invalid colormap JSON: {e}"),
+                )
+            })?;
+            return Err(ColormapError::new(
+                ColormapErrorKind::InvalidJson,
+                BAD_CONTAINER_MSG,
+            ));
+        }
+        let doc: RawDocument = serde_json::from_str(s).map_err(|e| {
             ColormapError::new(
                 ColormapErrorKind::InvalidJson,
                 format!("invalid colormap JSON: {e}"),
             )
         })?;
-        Self::from_json_value(&value, kind)
+        match doc {
+            RawDocument::Object { entries, total } => {
+                check_entry_count(total)?;
+                parse_object_entries(entries.iter().map(|(k, v)| (k.as_str(), v)), kind)
+            }
+            RawDocument::Array { items, total } => {
+                check_entry_count(total)?;
+                parse_interval_array(&items)
+            }
+            RawDocument::Other => Err(ColormapError::new(
+                ColormapErrorKind::InvalidJson,
+                BAD_CONTAINER_MSG,
+            )),
+        }
     }
 
     /// [`Self::from_json`] for an already-decoded document (no `TooLarge` check).
+    ///
+    /// Note: [`serde_json::Value::Object`] has already collapsed exact duplicate keys during
+    /// decoding and, unless `serde_json/preserve_order` is enabled, stores entries in
+    /// lexicographical key order rather than JSON source order. Prefer [`Self::from_json`] when
+    /// duplicate or numerically equivalent keys (such as `"1"` and `"01"`, or `"1"` and `"1.0"`)
+    /// must follow JSON source order.
     pub fn from_json_value(v: &Value, kind: JsonKind) -> Result<Self, ColormapError> {
-        let len = match v {
-            Value::Object(obj) => obj.len(),
-            Value::Array(arr) => arr.len(),
-            _ => {
-                return Err(ColormapError::new(
-                    ColormapErrorKind::InvalidJson,
-                    "colormap JSON must be an object {key: color} or an interval array \
-                     [[[min, max], color], ...]",
-                ));
+        match v {
+            Value::Object(obj) => {
+                check_entry_count(obj.len())?;
+                parse_object_entries(obj.iter().map(|(k, v)| (k.as_str(), v)), kind)
             }
-        };
-        if len == 0 {
-            return Err(ColormapError::new(
-                ColormapErrorKind::Empty,
-                "colormap JSON must contain at least one entry",
-            ));
-        }
-        if len > Self::MAX_ENTRIES {
-            return Err(ColormapError::new(
-                ColormapErrorKind::TooManyEntries,
-                format!("colormap has {len} entries (max {})", Self::MAX_ENTRIES),
-            ));
-        }
-        match (v, kind) {
-            (Value::Object(obj), JsonKind::Discrete) => {
-                let entries = obj
-                    .iter()
-                    .map(|(k, c)| {
-                        let key = k.trim().parse::<i64>().map_err(|_| {
-                            invalid_entry(format!(
-                                "invalid discrete colormap key '{}': expected an integer",
-                                shown(k)
-                            ))
-                        })?;
-                        let rgba = parse_rgba(c).ok_or_else(|| {
-                            invalid_entry(format!(
-                                "invalid color for colormap key '{}': {COLOR_FORMS}",
-                                shown(k)
-                            ))
-                        })?;
-                        Ok((key, rgba))
-                    })
-                    .collect::<Result<Vec<_>, ColormapError>>()?;
-                Self::discrete(entries)
+            Value::Array(arr) => {
+                check_entry_count(arr.len())?;
+                parse_interval_array(arr)
             }
-            (Value::Object(obj), JsonKind::Linear(space)) => {
-                let stops = obj
-                    .iter()
-                    .map(|(k, c)| {
-                        let key = k
-                            .trim()
-                            .parse::<f64>()
-                            .ok()
-                            .filter(|key| key.is_finite())
-                            .ok_or_else(|| {
-                                invalid_entry(format!(
-                                    "invalid linear colormap stop key '{}': expected a finite number",
-                                    shown(k)
-                                ))
-                            })?;
-                        let rgba = parse_rgba(c).ok_or_else(|| {
-                            invalid_entry(format!(
-                                "invalid color for colormap stop '{}': {COLOR_FORMS}",
-                                shown(k)
-                            ))
-                        })?;
-                        Ok((key, rgba))
-                    })
-                    .collect::<Result<Vec<_>, ColormapError>>()?;
-                Self::linear(stops, space)
-            }
-            (Value::Array(arr), _) => {
-                let spans = arr
-                    .iter()
-                    .map(parse_interval)
-                    .collect::<Result<Vec<_>, ColormapError>>()?;
-                Self::intervals(spans)
-            }
-            _ => unreachable!("non-container JSON was rejected above"),
+            _ => Err(ColormapError::new(
+                ColormapErrorKind::InvalidJson,
+                BAD_CONTAINER_MSG,
+            )),
         }
     }
 }

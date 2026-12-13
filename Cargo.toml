@@ -27,9 +27,10 @@ default = ["catalog"]
 ## The 211 built-in colormaps (~216 KB of embedded palette data).
 catalog = []
 ## TiTiler custom JSON colormap parsing.
-json = ["dep:serde_json"]
+json = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
+serde = { version = "1", default-features = false, optional = true }
 serde_json = { version = "1.0.54", optional = true, features = ["float_roundtrip"] }
 
 [package.metadata.docs.rs]
