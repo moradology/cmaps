@@ -297,3 +297,14 @@ fn duplicate_and_equivalent_keys_follow_json_source_order() {
         ColormapErrorKind::InvalidJson
     );
 }
+
+#[test]
+fn json_interval_lower_bound_roundtrips_without_double_rounding_44() {
+    let lo = "0.17099999999999999".parse::<f64>().unwrap();
+    let cmap = CustomColormap::from_json(
+        r##"[[[0.17099999999999999,1],"#ff0000"]]"##,
+        JsonKind::Discrete,
+    )
+    .unwrap();
+    assert_eq!(cmap.color_at(lo), [255, 0, 0, 255]);
+}
