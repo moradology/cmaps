@@ -86,8 +86,15 @@ fn parse_number(tok: &str, what: &str) -> Result<f64, ColorFormulaError> {
 
 /// rio-tiler's step for one operation: the byte as a fraction of 255 in double precision
 /// (`to_math_type`), the operation, and back to a byte by truncation (`scale_dtype`).
+///
+/// Non-finite results (for example negative sigmoidal contrast where `inner` cancels to `0.0`
+/// at `x = 1.0` and produces `+inf`) map to `0` rather than Rust's saturating `255`, matching
+/// `color-operations` 0.4.0 + NumPy's `astype(np.uint8)`.
 fn op_lut(op: impl Fn(f64) -> f64) -> [u8; 256] {
-    std::array::from_fn(|i| (op(i as f64 / 255.0) * 255.0) as u8)
+    std::array::from_fn(|i| {
+        let scaled = op(i as f64 / 255.0) * 255.0;
+        if scaled.is_finite() { scaled as u8 } else { 0 }
+    })
 }
 
 /// LUT operations seen since the last `Saturation` (or the start), not yet emitted.

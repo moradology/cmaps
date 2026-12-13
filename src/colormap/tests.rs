@@ -427,3 +427,44 @@ fn linear_stops_return_exact_rgba_at_interior_stops_in_srgb_and_oklab() {
         }
     }
 }
+
+#[test]
+fn rescale_to_index_exact_rational_at_boundaries_and_interior() {
+    // Interior boundary neighbor: (-1, 2) at 1.0.next_down() -> exact 169, at 1.0 -> 170.
+    let r = Rescale::new(-1.0, 2.0);
+    assert_eq!(r.to_index(1.0_f64.next_down()), 169);
+    assert_eq!(r.to_index(1.0), 170);
+    assert_eq!(r.to_index(1.0_f64.next_up()), 170);
+
+    // Strictly interior values near max must never prematurely round to 255.
+    assert_eq!(
+        Rescale::new(-1.0, 0.0).to_index(-f64::from_bits(0x3c30_0000_0000_0000)),
+        254
+    );
+    assert_eq!(Rescale::new(0.0, 1.0).to_index(1.0_f64.next_down()), 254);
+    assert_eq!(Rescale::new(0.0, 1.0).to_index(1.0), 255);
+    assert_eq!(
+        Rescale::new(-f64::MAX, f64::MAX).to_index(f64::MAX.next_down()),
+        254
+    );
+    assert_eq!(Rescale::new(-f64::MAX, f64::MAX).to_index(f64::MAX), 255);
+
+    // Subnormal range near upper bound.
+    let tiny10 = f64::from_bits(10);
+    assert_eq!(Rescale::new(0.0, tiny10).to_index(tiny10.next_down()), 229);
+    assert_eq!(Rescale::new(0.0, tiny10).to_index(tiny10), 255);
+    let tiny1000 = f64::from_bits(1000);
+    assert_eq!(
+        Rescale::new(0.0, tiny1000).to_index(tiny1000.next_down()),
+        254
+    );
+    assert_eq!(Rescale::new(0.0, tiny1000).to_index(tiny1000), 255);
+
+    // Reversed range: min > max.
+    let rev = Rescale::new(2.0, -1.0);
+    assert_eq!(rev.to_index(0.0_f64.next_up()), 169);
+    assert_eq!(rev.to_index(0.0), 170);
+    assert_eq!(rev.to_index((-1.0_f64).next_up()), 254);
+    assert_eq!(rev.to_index(-1.0), 255);
+    assert_eq!(rev.to_index(2.0), 0);
+}
