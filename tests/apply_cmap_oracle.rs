@@ -142,7 +142,11 @@ fn rescale_matches_the_exact_reference_index_for_index() {
 fn rescale_interior_boundary_matches_exact_rational_39() {
     let r = Rescale::new(-1.0, 2.0);
     let v = 1.0_f64.next_down();
-    assert_eq!(r.to_index(v), 169, "exact rational truncation of (v+1)/3*255 is 169");
+    assert_eq!(
+        r.to_index(v),
+        169,
+        "exact rational truncation of (v+1)/3*255 is 169"
+    );
 }
 
 /// Regression oracle for #44: JSON decimal interval bounds must round-trip identically to
@@ -164,6 +168,7 @@ fn json_interval_lower_bound_no_double_rounding_44() {
 /// half-cell boundaries (127/255 boundaries affected; `0.5039215683937073_f32` -> cell 128).
 #[test]
 #[ignore = "tracks #45: Lut2d::lookup double-rounds f32 * 255.0 at half-cell boundaries"]
+#[allow(clippy::excessive_precision)]
 fn bivariate_lut2d_lookup_half_cell_boundary_45() {
     let lut = cmaps::Lut2d::from_corners([[0; 3], [255; 3], [0; 3], [255; 3]]);
     let x = 0.5039215683937073_f32;
