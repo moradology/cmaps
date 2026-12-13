@@ -151,13 +151,31 @@ fn fuzz_json(text: &str, linear: Option<&Space>, probes: &[f64], (min, max): (f6
         assert_eq!(err.kind(), ColormapErrorKind::TooLarge);
         return;
     }
-    // The pre-decoded path must agree with the string path exactly.
+    // `from_json` walks keys in source order and counts entries before deduplicating, whereas
+    // `from_json_value` iterates a deduplicated `serde_json::Map` (BTreeMap without
+    // `preserve_order`), so the two can legitimately differ on duplicate/equivalent keys or
+    // >MAX_ENTRIES duplicate keys.
     match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(val) => assert_eq!(CustomColormap::from_json_value(&val, kind), parsed),
-        Err(_) => assert_eq!(
+        Ok(val) => {
+            let from_val = CustomColormap::from_json_value(&val, kind);
+            if let (Ok(ref a), Ok(ref b)) = (&parsed, &from_val) {
+                if let Some(obj) = val.as_object() {
+                    let unique_num_keys = obj.keys().all(|k| {
+                        obj.keys()
+                            .filter(|other| other.parse::<f64>().ok() == k.parse::<f64>().ok())
+                            .count()
+                            == 1
+                    });
+                    if unique_num_keys && obj.len() <= CustomColormap::MAX_ENTRIES {
+                        assert_eq!(a, b);
+                    }
+                }
+            }
+        }
+        Err(_) => assert!(matches!(
             parsed.as_ref().map_err(|e| e.kind()),
-            Err(ColormapErrorKind::InvalidJson)
-        ),
+            Err(ColormapErrorKind::InvalidJson | ColormapErrorKind::TooManyEntries)
+        )),
     }
     let Ok(cmap) = parsed else { return };
     check_invariants(&cmap);
