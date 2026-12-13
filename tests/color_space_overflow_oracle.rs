@@ -183,3 +183,47 @@ fn oklab_extreme_lightness_and_chroma_do_not_overflow_to_black() {
             .join("\n")
     );
 }
+
+#[test]
+fn seeded_interior_stops_return_exact_rgba_in_oklab_and_srgb() {
+    use cmaps::{ColormapSpace, CustomColormap};
+
+    let mut rng = SplitMix64(SEED ^ 0x1357_9BDF_2468_ACE0);
+    let mut failures = Vec::new();
+    let mut total = 0usize;
+
+    for _ in 0..100 {
+        let n_stops = 3 + ((rng.next() as usize) % 6);
+        let mut stops = Vec::with_capacity(n_stops);
+        let mut key = -100.0 + f64::from(rng.byte());
+        for _ in 0..n_stops {
+            let rgba = [rng.byte(), rng.byte(), rng.byte(), rng.byte()];
+            stops.push((key, rgba));
+            key += 1.0 + f64::from(rng.byte()) * 0.25;
+        }
+        for space in [ColormapSpace::Oklab, ColormapSpace::Srgb] {
+            let cm = CustomColormap::linear(stops.clone(), space).unwrap();
+            for &(k, want) in &stops {
+                total += 1;
+                let got = cm.color_at(k);
+                if got != want {
+                    failures.push(format!(
+                        "{space:?} stop key={k}: expected {want:?}, got {got:?}"
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "interior-stop exactness oracle failed {}/{total} cases; first 5:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
