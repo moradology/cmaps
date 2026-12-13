@@ -158,17 +158,17 @@ fn fuzz_json(text: &str, linear: Option<&Space>, probes: &[f64], (min, max): (f6
     match serde_json::from_str::<serde_json::Value>(text) {
         Ok(val) => {
             let from_val = CustomColormap::from_json_value(&val, kind);
-            if let (Ok(ref a), Ok(ref b)) = (&parsed, &from_val) {
-                if let Some(obj) = val.as_object() {
-                    let unique_num_keys = obj.keys().all(|k| {
-                        obj.keys()
-                            .filter(|other| other.parse::<f64>().ok() == k.parse::<f64>().ok())
-                            .count()
-                            == 1
-                    });
-                    if unique_num_keys && obj.len() <= CustomColormap::MAX_ENTRIES {
-                        assert_eq!(a, b);
-                    }
+            if let (Ok(a), Ok(b)) = (&parsed, &from_val)
+                && let Some(obj) = val.as_object()
+            {
+                let unique_num_keys = obj.keys().all(|k| {
+                    obj.keys()
+                        .filter(|other| other.parse::<f64>().ok() == k.parse::<f64>().ok())
+                        .count()
+                        == 1
+                });
+                if unique_num_keys && obj.len() <= CustomColormap::MAX_ENTRIES {
+                    assert_eq!(a, b);
                 }
             }
         }
