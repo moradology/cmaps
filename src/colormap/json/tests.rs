@@ -241,3 +241,59 @@ fn a_byte_keyed_document_is_a_byte_lut() {
             .is_none()
     );
 }
+
+#[test]
+fn duplicate_and_equivalent_keys_follow_json_source_order() {
+    // Discrete: "01" sorts before "1" lexicographically, so BTreeMap previously gave red.
+    let d1 = parse(r##"{"1":"#ff0000","01":"#0000ff"}"##, JsonKind::Discrete);
+    assert_eq!(d1.color_at(1.0), [0, 0, 255, 255]);
+    let d2 = parse(r##"{"01":"#0000ff","1":"#ff0000"}"##, JsonKind::Discrete);
+    assert_eq!(d2.color_at(1.0), [255, 0, 0, 255]);
+    // Exact duplicate keys and whitespace-padded spellings also use source-order last-wins.
+    let d3 = parse(
+        r##"{"1":"#ff0000"," 1 ":"#00ff00","1":"#0000ff"}"##,
+        JsonKind::Discrete,
+    );
+    assert_eq!(d3.color_at(1.0), [0, 0, 255, 255]);
+
+    // Linear: "1" sorts before "1.0" lexicographically.
+    let l1 = parse(r##"{"1.0":"#ff0000","1":"#0000ff"}"##, LINEAR);
+    assert_eq!(l1.color_at(1.0), [0, 0, 255, 255]);
+    let l2 = parse(r##"{"1":"#0000ff","1.0":"#ff0000"}"##, LINEAR);
+    assert_eq!(l2.color_at(1.0), [255, 0, 0, 255]);
+    // -0.0 and 0.0 normalize to the same stop; last in source order wins.
+    let l3 = parse(r##"{"0":"#ff0000","-0.0":"#00ff00"}"##, LINEAR);
+    assert_eq!(l3.color_at(0.0), [0, 255, 0, 255]);
+    let l4 = parse(r##"{"-0.0":"#00ff00","0":"#ff0000"}"##, LINEAR);
+    assert_eq!(l4.color_at(0.0), [255, 0, 0, 255]);
+
+    // Earlier invalid duplicate entries are still rejected rather than silently overwritten.
+    assert_eq!(
+        kind_of(r##"{"1":"invalid","1":"#ffffff"}"##, JsonKind::Discrete),
+        ColormapErrorKind::InvalidEntry
+    );
+
+    // Scalar floats, trailing tokens, and malformed syntax past MAX_ENTRIES are InvalidJson.
+    for bad in ["1.5", r##"{"1":"#fff"} trailing"##] {
+        assert_eq!(
+            kind_of(bad, JsonKind::Discrete),
+            ColormapErrorKind::InvalidJson,
+            "{bad}"
+        );
+    }
+    let n = CustomColormap::MAX_ENTRIES;
+    let dup_over_limit = format!("{{{}}}", vec![r##""1":"#fff""##; n + 1].join(","));
+    assert_eq!(
+        kind_of(&dup_over_limit, JsonKind::Discrete),
+        ColormapErrorKind::TooManyEntries
+    );
+    let malformed_past_limit = format!(
+        "{{{},{}}}",
+        vec![r##""1":"#fff""##; n].join(","),
+        r#""1": bad"#
+    );
+    assert_eq!(
+        kind_of(&malformed_past_limit, JsonKind::Discrete),
+        ColormapErrorKind::InvalidJson
+    );
+}
