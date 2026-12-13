@@ -167,3 +167,34 @@ fn from_str_default_and_programmatic_constructors_match_parse() {
         ColorFormulaErrorKind::TooManyStages
     );
 }
+
+#[test]
+fn negative_sigmoidal_extreme_contrast_matches_color_operations_endpoints() {
+    for contrast in [-80.0, -100.0, -1000.0] {
+        let f = ColorFormula::sigmoidal([true; 3], contrast, 0.5).unwrap();
+        assert_eq!(f.apply([0, 0, 0]), [0, 0, 0], "contrast={contrast} at 0");
+        assert_eq!(
+            f.apply([255, 255, 255]),
+            [0, 0, 0],
+            "contrast={contrast} at 255"
+        );
+        // Interior bytes remain finite and monotonically non-decreasing.
+        let mut prev = f.apply([1, 1, 1])[0];
+        assert!(prev > 0, "contrast={contrast} interior byte 1");
+        for b in 2..=254u8 {
+            let cur = f.apply([b, b, b])[0];
+            assert!(cur >= prev, "contrast={contrast} non-monotonic at {b}");
+            prev = cur;
+        }
+    }
+
+    // Moderate negative contrast keeps finite endpoint 255 -> 255.
+    for contrast in [-5.0, -20.0, -50.0] {
+        let f = ColorFormula::sigmoidal([true; 3], contrast, 0.5).unwrap();
+        assert_eq!(
+            f.apply([255, 255, 255]),
+            [255, 255, 255],
+            "moderate contrast={contrast} at 255"
+        );
+    }
+}

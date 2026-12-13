@@ -138,7 +138,6 @@ fn rescale_matches_the_exact_reference_index_for_index() {
 /// for strictly interior values or round interior boundary neighbors upward (e.g. `(-1, 2)`
 /// at `1.0_f64.next_down()` -> exact `169`, currently `170`).
 #[test]
-#[ignore = "tracks #39: Rescale::to_index boundary rounding discrepancy"]
 fn rescale_interior_boundary_matches_exact_rational_39() {
     let r = Rescale::new(-1.0, 2.0);
     let v = 1.0_f64.next_down();
@@ -152,7 +151,6 @@ fn rescale_interior_boundary_matches_exact_rational_39() {
 /// Regression oracle for #45: `Lut2d::lookup` must not double-round `f32 * 255.0` onto
 /// half-cell boundaries (127/255 boundaries affected; `0.5039215683937073_f32` -> cell 128).
 #[test]
-#[ignore = "tracks #45: Lut2d::lookup double-rounds f32 * 255.0 at half-cell boundaries"]
 #[allow(clippy::excessive_precision)]
 fn bivariate_lut2d_lookup_half_cell_boundary_45() {
     let lut = cmaps::Lut2d::from_corners([[0; 3], [255; 3], [0; 3], [255; 3]]);
@@ -164,7 +162,6 @@ fn bivariate_lut2d_lookup_half_cell_boundary_45() {
 /// Regression oracle for #37: `oklab_to_srgb` must not collapse extreme finite chroma
 /// (`|b| > 2.635e38`) to neutral gray when `ab_to_lms_offsets` overflows `f32`.
 #[test]
-#[ignore = "tracks #37: oklab_to_srgb collapses extreme finite chroma to neutral gray"]
 fn oklab_extreme_finite_chroma_preserves_hue_37() {
     let rgb = cmaps::oklab::oklab_to_srgb([0.6, 0.0, 3.0e38_f32]);
     assert!(
@@ -177,7 +174,6 @@ fn oklab_extreme_finite_chroma_preserves_hue_37() {
 /// cancels `inner` to `0.0` at `x = 1.0`, returning `+inf` -> `255` instead of matching
 /// `color-operations 0.4.0` + NumPy (`0`).
 #[test]
-#[ignore = "tracks #46: negative sigmoidal contrast <= -80 cancels inner to 0.0 at x=1.0, diverging from color-operations"]
 fn color_formula_sigmoidal_negative_80_endpoint_parity_46() {
     let formula = cmaps::ColorFormula::parse("sigmoidal rgb -80 0.5").unwrap();
     let got = formula.apply([255, 255, 255]);
