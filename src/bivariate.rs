@@ -54,7 +54,9 @@ impl Lut2d {
         if !(x_norm.is_finite() && y_norm.is_finite()) {
             return [0; 4];
         }
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        // Promote to `f64` before scaling: `f32` (24-bit significand) * `255` (8 bits) is
+        // exact in `f64` (53 bits), avoiding `f32` double-rounding at half-cell boundaries.
+        let byte = |v: f32| (f64::from(v.clamp(0.0, 1.0)) * 255.0).round() as u8;
         self.at(byte(x_norm), byte(y_norm))
     }
 }
@@ -139,21 +141,27 @@ impl FromStr for Colormap2dName {
 
     /// Case-insensitive; `-` and `_` are interchangeable.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let key = s.trim().to_ascii_lowercase().replace('-', "_");
+        const MAX_NAME_LEN: usize = 17; // "stevens_pinkgreen"
+        let trimmed = s.trim();
+        let unknown = || {
+            let shown: String = trimmed.chars().take(64).collect();
+            ColormapError::new(
+                ColormapErrorKind::UnknownName,
+                format!(
+                    "unknown colormap_2d '{shown}' (expected joshua_stevens, teal_magenta, blue_orange, or purple_green)"
+                ),
+            )
+        };
+        if trimmed.len() > MAX_NAME_LEN {
+            return Err(unknown());
+        }
+        let key = trimmed.to_ascii_lowercase().replace('-', "_");
         Ok(match key.as_str() {
             "joshua_stevens" | "joshuastevens" | "stevens" | "joshua_tree" => Self::JoshuaStevens,
             "teal_magenta" | "tealmagenta" | "stevens_pinkgreen" => Self::TealMagenta,
             "blue_orange" | "blueorange" | "stevens_bluegold" => Self::BlueOrange,
             "purple_green" | "purplegreen" => Self::PurpleGreen,
-            _ => {
-                return Err(ColormapError::new(
-                    ColormapErrorKind::UnknownName,
-                    format!(
-                        "unknown colormap_2d '{}' (expected joshua_stevens, teal_magenta, blue_orange, or purple_green)",
-                        s.trim()
-                    ),
-                ));
-            }
+            _ => return Err(unknown()),
         })
     }
 }
@@ -176,5 +184,31 @@ mod tests {
             assert_eq!(lut.lookup(0.5, f32::INFINITY), [0; 4]);
         }
         assert!("nope".parse::<Colormap2dName>().is_err());
+    }
+
+    #[test]
+    fn lookup_matches_exact_f64_rounding_across_all_half_cell_boundaries() {
+        let lut = Lut2d::from_corners([[0; 3], [255; 3], [0; 3], [255; 3]]);
+        for k in 0..255u16 {
+            let exact_mid = (f64::from(k) + 0.5) / 255.0;
+            let below = (exact_mid as f32).next_down();
+            let mid_f32 = exact_mid as f32;
+            let above = (exact_mid as f32).next_up();
+            for x in [below, mid_f32, above] {
+                let want = (f64::from(x.clamp(0.0, 1.0)) * 255.0).round() as u8;
+                assert_eq!(lut.lookup(x, 0.0), lut.at(want, 0), "k={k}, x={x:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn colormap2d_from_str_truncates_oversized_error_messages() {
+        let err = "x".repeat(10_000).parse::<Colormap2dName>().unwrap_err();
+        assert_eq!(err.kind(), ColormapErrorKind::UnknownName);
+        assert!(
+            err.to_string().len() < 300,
+            "error message should be bounded, got {} bytes",
+            err.to_string().len()
+        );
     }
 }
