@@ -3,6 +3,8 @@
 
 use std::sync::OnceLock;
 
+use crate::{ColorFormula, Transparent};
+
 /// L1-resident 256-entry colormap LUT, held as packed RGBA8 and as opaque RGB8.
 ///
 /// Both views are built together by the constructors and are read-only afterwards, so they cannot
@@ -83,6 +85,55 @@ impl ColormapLut {
             rgba: OnceLock::new(),
             nodata: OnceLock::new(),
         }
+    }
+
+    /// Build a new LUT by applying `f` to every one of the 256 RGBA entries, in index order.
+    ///
+    /// ```
+    /// use cmaps::ColormapLut;
+    /// let lut = ColormapLut::from_rgb(&[[10, 20, 30]; 256]);
+    /// let inv = lut.map(|[r, g, b, a]| [255 - r, 255 - g, 255 - b, a]);
+    /// assert_eq!(inv.rgba(0), [245, 235, 225, 255]);
+    /// ```
+    pub fn map(&self, mut f: impl FnMut([u8; 4]) -> [u8; 4]) -> Self {
+        Self::from_rgba(&self.rgba_u32.map(|p| f(p.to_le_bytes())))
+    }
+
+    /// A LUT with entry order reversed: `out[i] == self[255 - i]`.
+    ///
+    /// This is exact index reversal of the 256 baked entries. It is not guaranteed to be
+    /// identical to every `*_r` built-in table, which may be generated or sampled separately.
+    ///
+    /// ```
+    /// use cmaps::ColormapLut;
+    /// let lut = ColormapLut::from_rgb(&std::array::from_fn(|i| [i as u8; 3]));
+    /// assert_eq!(lut.reversed().rgba(0), lut.rgba(255));
+    /// assert_eq!(lut.reversed().reversed(), lut);
+    /// ```
+    pub fn reversed(&self) -> Self {
+        let mut t = self.rgba_u32;
+        t.reverse();
+        Self::from_rgba(&t.map(u32::to_le_bytes))
+    }
+
+    /// Fold a [`ColorFormula`] into the table, so grading a raster costs the same as plain
+    /// colormapping. Equivalent, byte for byte, to `apply_u8_to_rgba` followed by
+    /// [`ColorFormula::apply_rgba`] with [`Transparent::Skip`]: alpha-0 entries are left as is
+    /// and alpha is never changed.
+    ///
+    /// ```
+    /// use cmaps::{ColorFormula, ColormapLut, Transparent};
+    /// let f: ColorFormula = "Gamma RGB 1.5".parse().unwrap();
+    /// let lut = ColormapLut::from_rgb(&[[128, 64, 32]; 256]);
+    /// let graded = lut.graded(&f);
+    /// let mut px = [lut.rgba(100)];
+    /// f.apply_rgba(&mut px, Transparent::Skip);
+    /// assert_eq!(graded.rgba(100), px[0]);
+    /// ```
+    pub fn graded(&self, formula: &ColorFormula) -> Self {
+        let mut t = self.rgba_u32.map(u32::to_le_bytes);
+        formula.apply_rgba(&mut t, Transparent::Skip);
+        Self::from_rgba(&t)
     }
 
     /// Packed RGBA8 entries (`u32::from_le_bytes([r, g, b, a])`). Hoist the reference out of
