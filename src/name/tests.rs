@@ -2,10 +2,14 @@ use super::*;
 
 #[test]
 fn catalog_names_are_sorted_unique_and_match_all() {
-    assert_eq!(CATALOG_NAMES.len(), 211);
+    assert_eq!(CATALOG_NAMES.len(), ColormapName::CATALOG.len());
     assert!(CATALOG_NAMES.windows(2).all(|w| w[0] < w[1]));
-    assert_eq!(ColormapName::CATALOG.len(), 211);
-    assert_eq!(ColormapName::ALL.len(), 212);
+
+    #[cfg(feature = "catalog")]
+    {
+        assert_eq!(ColormapName::CATALOG.len(), 211);
+        assert_eq!(ColormapName::ALL.len(), 212);
+    }
     assert_eq!(ColormapName::ALL[0], ColormapName::Grayscale);
     assert_eq!(&ColormapName::ALL[1..], ColormapName::CATALOG);
     assert!(ColormapName::ALL.windows(2).all(|w| w[0] < w[1]));
@@ -27,12 +31,16 @@ fn display_from_str_round_trips_for_every_name() {
         );
     }
     assert_eq!(ColormapName::Grayscale.as_str(), "grayscale");
+    #[cfg(feature = "core")]
     assert_eq!(ColormapName::Viridis.as_str(), "viridis");
+    #[cfg(feature = "colorbrewer")]
     assert_eq!(ColormapName::YlorrdR.as_str(), "ylorrd_r");
+    #[cfg(feature = "matplotlib")]
     assert_eq!(ColormapName::Gnuplot2R.as_str(), "gnuplot2_r");
 }
 
 #[test]
+#[cfg(feature = "catalog")]
 fn aliases_resolve_to_catalog_entries() {
     assert_eq!("grey".parse(), Ok(ColormapName::Gray));
     assert_eq!(ColormapName::parse("grey"), Ok(ColormapName::Gray));
@@ -59,6 +67,7 @@ fn unknown_names_are_typed_errors() {
 }
 
 #[test]
+#[cfg(feature = "core")]
 fn grayscale_is_the_identity_ramp_and_distinct_from_matplotlib_gray() {
     let lut = ColormapName::Grayscale.lut();
     for level in 0..=255u8 {
@@ -75,14 +84,16 @@ fn luts_are_static_and_named_correctly() {
     for &name in ColormapName::ALL {
         assert!(std::ptr::eq(name.lut(), name.lut()), "{name}");
     }
-    // Reversed variants are the forward table backwards.
-    let (fwd, rev) = (ColormapName::Viridis.lut(), ColormapName::ViridisR.lut());
-    for i in 0..=255u8 {
-        assert_eq!(fwd.rgba(i), rev.rgba(255 - i));
+    #[cfg(feature = "core")]
+    {
+        let (fwd, rev) = (ColormapName::Viridis.lut(), ColormapName::ViridisR.lut());
+        for i in 0..=255u8 {
+            assert_eq!(fwd.rgba(i), rev.rgba(255 - i));
+        }
+        // viridis starts dark purple and ends yellow.
+        assert_eq!(fwd.rgba(0), [68, 1, 84, 255]);
+        assert_eq!(fwd.rgba(255), [253, 231, 36, 255]);
     }
-    // viridis starts dark purple and ends yellow.
-    assert_eq!(fwd.rgba(0), [68, 1, 84, 255]);
-    assert_eq!(fwd.rgba(255), [253, 231, 36, 255]);
 }
 
 #[test]

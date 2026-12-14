@@ -3,12 +3,12 @@ cmaps — Third-Party Data & Test Vector Notices
 
 The Rust source code in this crate is licensed under the MIT License (see LICENSE).
 
-The embedded 211-colormap table in `src/colormaps_all.bin` is exported from
+The embedded 211-colormap table in `src/colormap_catalog/*.bin` is exported from
 `rio-tiler` 9.4.14 (`rio_tiler.colormap.cmap`) using `scripts/gen_colormaps.py`.
 It contains third-party palette data under the licenses listed below, including
-two tables (cfastie, schwarzwald) under CC BY-SA 3.0 Unported. The table is
-compiled only when the default `catalog` feature is enabled. Binaries built with
-`catalog` should retain this file and the texts in LICENSES/.
+two tables (cfastie, schwarzwald) under CC BY-SA 3.0 Unported. The default
+`catalog` feature includes every family. Only `rio` includes those two tables.
+Binaries built with any palette feature should retain this file and the texts in LICENSES/.
 
 Package license expression (Cargo.toml):
   MIT AND BSD-3-Clause AND Apache-2.0 AND PSF-2.0 AND CC-BY-SA-3.0 AND LicenseRef-Yorick

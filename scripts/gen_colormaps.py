@@ -4,14 +4,9 @@
 # dependencies = ["rio-tiler==9.4.14"]
 # ///
 """
-Generate (or verify) the embedded colormap table `src/colormaps_all.bin`.
-
-Extracts all 211 RGBA8 colormaps (256 entries each) from `rio-tiler`
-(`rio_tiler.colormap.cmap`), sorted by lowercase name to match
-the `catalog!` name list in `src/name.rs`, and writes them in the
-crate's planar byte-delta layout: per colormap, four 256-byte planes (R, G, B, A),
-each storing wrapping deltas between consecutive entries (the first entry is a
-delta from 0).
+Generate the family blobs and Rust index from pinned rio-tiler palettes.
+Each blob holds unique planar RGB delta tables followed by sparse corrections
+for upstream reversals that differ from the reversed forward samples.
 
 Provenance & Licensing:
   Source package: rio-tiler 9.4.14 (BSD-3-Clause), pinned above and enforced below.
@@ -22,97 +17,142 @@ Provenance & Licensing:
 
 Usage (from the crate root; `uv` installs the pinned rio-tiler from the header):
   uv run scripts/gen_colormaps.py --verify   # check the committed table, write nothing
-  uv run scripts/gen_colormaps.py            # regenerate src/colormaps_all.bin
+  uv run scripts/gen_colormaps.py            # regenerate src/colormap_catalog
 """
 
 from __future__ import annotations
 
 import argparse
-import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT_BIN = ROOT / "src/colormaps_all.bin"
-NAMES_RS = ROOT / "src/name.rs"
+OUT = ROOT / "src/colormap_catalog"
 SOURCE_RIO_TILER_VERSION = "9.4.14"
-ENTRIES = 256
+
+# Base names, grouped as documented in PROVENANCE.md.
+FAMILIES = {
+    "core": "gray viridis magma inferno plasma cividis turbo binary gist_gray gist_yarg".split(),
+    "colorbrewer": (
+        "accent dark2 paired pastel1 pastel2 set1 set2 set3 blues brbg bugn bupu "
+        "gnbu greens greys oranges orrd piyg prgn pubu pubugn puor purd purples "
+        "rdbu rdgy rdpu rdylbu rdylgn reds spectral ylgn ylgnbu ylorbr ylorrd"
+    ).split(),
+    "cmocean": (
+        "algae amp balance curl deep delta dense diff haline ice matter oxy "
+        "phase rain solar speed tarn tempo thermal topo turbid"
+    ).split(),
+    "rio": ["cfastie", "rplumbo", "schwarzwald"],
+    "matplotlib": (
+        "afmhot autumn bone brg bwr cmrmap cool coolwarm copper cubehelix "
+        "flag gist_earth gist_heat gist_ncar gist_rainbow gist_stern "
+        "gnuplot gnuplot2 hot hsv jet nipy_spectral ocean pink prism "
+        "rainbow seismic spring summer terrain winter wistia tab10 tab20 tab20b "
+        "tab20c twilight twilight_shifted"
+    ).split(),
+}
 
 
-def parse_catalog_names(names_rs: Path) -> list[str]:
-    """The names in the `catalog! { Variant => "name", ... }` invocation, in order."""
-    text = names_rs.read_text(encoding="utf-8")
-    m = re.search(r"^catalog! \{\n(.*?)^\}", text, re.DOTALL | re.MULTILINE)
-    if not m:
-        raise RuntimeError(f"Could not find the catalog! name list in {names_rs}")
-    return re.findall(r'^\s*\w+ => "([^"]+)",$', m.group(1), re.MULTILINE)
+def encode_base(rgb: bytes) -> bytes:
+    planar = rgb[::3] + rgb[1::3] + rgb[2::3]
+    return bytes((v - (planar[i-1] if i % 256 else 0)) % 256
+                 for i, v in enumerate(planar))
 
 
-def encode_planar_delta(table: list[tuple[int, int, int, int]]) -> bytes:
-    """Encode one 256-entry RGBA table as four planes of wrapping byte deltas."""
-    out = bytearray(ENTRIES * 4)
-    for channel in range(4):
-        prev = 0
-        for entry in range(ENTRIES):
-            value = table[entry][channel]
-            out[channel * ENTRIES + entry] = (value - prev) & 0xFF
-            prev = value
+def corrections(expected: bytes, actual: bytes) -> bytes:
+    """Six skip bits and two opcode bits (skip, +1, -1, literal)."""
+    out = bytearray()
+    skip = 0
+    for old, new in zip(expected, actual, strict=True):
+        if old == new:
+            skip += 1
+            continue
+        while skip > 63:
+            out.append(63 << 2)
+            skip -= 63
+        op = {1: 1, -1: 2}.get(new - old, 3)
+        out.append((skip << 2) | op)
+        if op == 3:
+            out.append(new)
+        skip = 0
     return bytes(out)
 
 
-def build_blob() -> tuple[bytes, list[str], str]:
+def generate(tables: dict[str, bytes]) -> dict[str, bytes]:
+    # Visit gray first so Matplotlib aliases (binary, gist_gray, gist_yarg)
+    # can reuse gray and gray_r, including their exact rounding corrections.
+    bases = {family: bytearray() for family in FAMILIES}
+    records = {}
+    for family, names in FAMILIES.items():
+        seen = {}
+        originals = {}
+        for name in names:
+            forward = tables[name]
+            backward = b"".join(forward[i:i+3] for i in range(765, -1, -3))
+            if forward not in seen:
+                index = len(bases[family]) // 768
+                originals[index] = (forward, backward)
+                bases[family].extend(encode_base(forward))
+                seen[forward] = (family, index, False, b"")
+                seen.setdefault(backward, (family, index, True, b""))
+            records[name] = seen[forward]
+            if family == "rio":
+                continue
+            reverse = tables[name + "_r"]
+            if reverse not in seen:
+                _, index, flipped, _ = seen[forward]
+                backward = originals[index][not flipped]
+                seen[reverse] = (family, index, not flipped, corrections(backward, reverse))
+            records[name + "_r"] = seen[reverse]
+    if records.keys() != tables.keys():
+        raise ValueError("Palette families differ from upstream")
+
+    lines = ["// Generated by scripts/gen_colormaps.py. See PROVENANCE.md."]
+    for family in bases:
+        lines += [f'#[cfg(feature = "{family}")]',
+                  f'static {family.upper()}: &[u8] = include_bytes!("{family}.bin");']
+    lines += ["", "// Variant, feature, blob, cache slot, base index, reverse, correction range", "catalog! {"]
+    offsets = {}
+    slots = {}
+    for name, record in sorted(records.items()):
+        family, index, reverse, patch = record
+        if (family, patch) not in offsets:
+            data = bases[family]
+            offsets[family, patch] = len(data) if patch else 0
+            data.extend(patch)
+        start = offsets[family, patch]
+        variant = "".join(part.capitalize() for part in name.split("_"))
+        slot = slots.setdefault(record, variant)
+        lines.append(f'    {variant} => "{name}", "{family}", {family.upper()}, {slot}, '
+                     f'{index}, {str(reverse).lower()}, {start}, {start + len(patch)};')
+    lines.append("}\n")
+    return {"names.rs": "\n".join(lines).encode(),
+            **{f"{k}.bin": bytes(v) for k, v in bases.items()}}
+
+
+def main():
     import rio_tiler
     from rio_tiler.colormap import cmap
 
-    version = getattr(rio_tiler, "__version__", "unknown")
-    names = sorted(cmap.list())
-    blob = bytearray()
-    for name in names:
-        table = cmap.get(name)
-        blob += encode_planar_delta(
-            [tuple(int(c) for c in table[entry][:4]) for entry in range(ENTRIES)]
-        )
-    return bytes(blob), names, version
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Generate or verify src/colormaps_all.bin from rio-tiler."
-    )
-    parser.add_argument(
-        "--verify",
-        action="store_true",
-        help="Verify that the existing colormaps_all.bin matches rio-tiler byte-for-byte without writing.",
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify", action="store_true", help="Compare without writing")
     args = parser.parse_args()
-
-    blob, names, version = build_blob()
-    if version != SOURCE_RIO_TILER_VERSION:
-        raise SystemExit(
-            f"installed rio-tiler is {version}, expected {SOURCE_RIO_TILER_VERSION} "
-            "(run with `uv run scripts/gen_colormaps.py`)"
-        )
-
-    catalog_names = parse_catalog_names(NAMES_RS)
-    if names != catalog_names:
-        raise SystemExit(
-            f"Colormap name list mismatch: rio-tiler has {len(names)} entries, "
-            f"src/name.rs has {len(catalog_names)} entries."
-        )
-
-    if args.verify:
-        existing = OUT_BIN.read_bytes()
-        if existing != blob:
-            raise SystemExit(
-                f"MISMATCH: {OUT_BIN} ({len(existing)} bytes) differs from rio-tiler {version} ({len(blob)} bytes)"
-            )
-        print(f"OK: {OUT_BIN} matches rio-tiler {version} ({len(names)} colormaps, {len(blob)} bytes)")
-        return 0
-
-    OUT_BIN.write_bytes(blob)
-    print(f"Wrote {OUT_BIN} from rio-tiler {version} ({len(names)} colormaps, {len(blob)} bytes)")
-    return 0
+    if rio_tiler.__version__ != SOURCE_RIO_TILER_VERSION:
+        raise SystemExit(f"Expected rio-tiler {SOURCE_RIO_TILER_VERSION}")
+    tables = {}
+    for name in cmap.list():
+        table = cmap.get(name)
+        if any(table[i][3] != 255 for i in range(256)):
+            raise ValueError(f"{name} needs explicit alpha")
+        tables[name] = bytes(c for i in range(256) for c in table[i][:3])
+    for filename, data in generate(tables).items():
+        path = OUT / filename
+        if args.verify:
+            if path.read_bytes() != data:
+                raise SystemExit(f"MISMATCH: {path}")
+        else:
+            path.write_bytes(data)
+        print(f"OK: {filename} ({len(data)} bytes)")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

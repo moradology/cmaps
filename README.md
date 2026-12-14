@@ -54,12 +54,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Feature | Default | Effect |
 |---------|---------|--------|
-| `catalog` | yes | Embeds the 211 named colormaps (~216 KiB of static data, no runtime decompression). |
+| `catalog` | yes | All 211 named colormaps (82,018 bytes of palette data). |
+| `core` | via catalog | 20 maps from seven bases (5,567 bytes). Includes `viridis`, `magma`, `inferno`, `plasma`, `cividis`, `turbo`, `gray`, `binary`, `gist_gray`, `gist_yarg` and their reversals. |
+| `colorbrewer` | via catalog | 70 ColorBrewer maps, including `rdylgn`. |
+| `matplotlib` | via catalog | All 166 Matplotlib maps, including `core` and `colorbrewer`. |
+| `cmocean` | via catalog | 42 oceanographic maps. |
+| `scientific` | via catalog | Combines `core` and `cmocean`. |
+| `rio` | via catalog | `cfastie`, `rplumbo` and `schwarzwald`. |
 | `json` | no | Adds `CustomColormap::from_json` / `from_json_value` via `serde_json`. Inputs are capped at 1 MiB and 4096 entries. |
 
-- With `default-features = false` the crate has no dependencies and embeds no palette
-  table. Custom colormaps, formulas, bivariate presets, OKLab and `Grayscale` remain
-  available.
+To select only the small set, disable defaults. Cargo combines features across dependencies.
+
+```toml
+cmaps = { git = "https://github.com/moradology/cmaps", default-features = false, features = ["core"] }
+```
+
+Any palette feature enables `ColormapName`. Its variants and sorted `CATALOG` contain
+only the selected ramps, and `ALL` also starts with the generated identity `Grayscale`.
+Parsing an omitted name returns `UnknownName`. The aliases `grey` and `ndvi` follow
+`gray` and `rdylgn`. Use canonical names for storage because integer discriminants
+depend on the enabled set. Default builds preserve the original order and values.
+
+- With no palette features the crate omits `ColormapName` and the embedded tables.
+  Custom colormaps, formulas, bivariate presets and OKLab remain available.
 - The crate requires `std`. It is not `no_std`.
 - CI builds `wasm32-unknown-unknown` with all features and with no default features, and
   tests on x86_64 and aarch64 Linux.
@@ -81,7 +98,7 @@ MIT AND BSD-3-Clause AND Apache-2.0 AND PSF-2.0 AND CC-BY-SA-3.0 AND LicenseRef-
 
 The `catalog` feature (on by default) embeds this third-party data in your binary. If
 you distribute such a binary, keep the attributions in [NOTICE](NOTICE) and the texts
-in [LICENSES/](LICENSES/). Disabling `catalog` excludes all embedded third-party palette
+in [LICENSES/](LICENSES/). Disabling all palette features excludes third-party palette
 data from the build. The four bivariate presets are built from corner colors only and
 are credited in `NOTICE`. [PROVENANCE.md](PROVENANCE.md) covers every palette's source
 and license and how the embedded table is verified against upstream.

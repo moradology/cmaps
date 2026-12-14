@@ -1,8 +1,11 @@
 # Provenance of embedded palette data
 
 The Rust code in this crate is MIT-licensed (see `LICENSE`). The palette data is not.
-`src/colormaps_all.bin` holds 211 colormaps × 256 RGBA entries, stored as planar
-byte deltas. It is exported from the `rio-tiler` colormap collection. That collection
+`src/colormap_catalog/*.bin` encodes 211 colormaps × 256 opaque RGBA entries in
+104 unique planar RGB delta tables plus sparse corrections. Exactly 52 of the
+104 reversed ramps differ from a literal reversal. The decoder restores their
+original samples and supplies the constant alpha of 255. The data comes from
+the `rio-tiler` colormap collection. That collection
 combines third-party palettes released under several licenses. This document lists
 every palette in the catalog and every bivariate preset, with its source and license.
 
@@ -24,14 +27,15 @@ MIT AND BSD-3-Clause AND Apache-2.0 AND PSF-2.0 AND CC-BY-SA-3.0 AND LicenseRef-
 | `LicenseRef-Yorick` | The seven `gist_*` palettes. The Yorick/GIST notice has no SPDX identifier. | `LICENSES/Yorick.txt` |
 
 The terms are joined with `AND` because the source package contains all of them at
-once. Which ones a build carries depends on the `catalog` feature:
+once. Which ones a build carries depends on the selected palette features:
 
 - With `catalog` (the default), the binary embeds the whole 211-map table, including
   the two CC-BY-SA-3.0 entries. A binary distribution must retain the attributions in
   `NOTICE` and the license texts (or, for CC-BY-SA-3.0, its URI).
-- With `default-features = false`, no catalog palette data is compiled in. The
-  remaining compiled code is MIT-licensed, including the generated `Grayscale` ramp
-  and the bivariate presets described [below](#bivariate-presets).
+- With defaults disabled, features select the families listed in the README.
+  Only `rio` includes the two CC-BY-SA-3.0 entries.
+- With no palette features, no catalog palette data is compiled in. The
+  remaining compiled code is MIT-licensed, including the bivariate presets described [below](#bivariate-presets).
 
 crates.io accepts this expression. It was checked with the `spdx` crate (0.13.8)
 using the parse mode in crates.io's `src/licenses.rs`, which accepts
@@ -152,7 +156,7 @@ attribution in `NOTICE`, include the license or its URI, and not add restriction
 these two tables (§4(a), §4(c)). The crate treats the conversion to 256 opaque RGBA8
 entries as a possible Adaptation, so the converted tables are offered under
 CC-BY-SA-3.0. Users who need a catalog without share-alike terms can disable the
-`catalog` feature and supply their own ramps through `CustomColormap`.
+default `catalog` feature and select `matplotlib` and `cmocean` without `rio`.
 
 ## Bivariate presets
 

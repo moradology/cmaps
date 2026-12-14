@@ -10,7 +10,7 @@ Each SPDX term maps to the files below.
 
 | File | SPDX term | Covers |
 |------|-----------|--------|
-| `BSD-3-Clause-rio-tiler.txt` | `BSD-3-Clause` | `rio-tiler` colormap export (`src/colormaps_all.bin`) and `rplumbo`; verbatim from <https://github.com/cogeotiff/rio-tiler/blob/9.4.14/LICENSE> |
+| `BSD-3-Clause-rio-tiler.txt` | `BSD-3-Clause` | `rio-tiler` colormap export (`src/colormap_catalog/*.bin`) and `rplumbo`; verbatim from <https://github.com/cogeotiff/rio-tiler/blob/9.4.14/LICENSE> |
 | `BSD-3-Clause-Vega.txt` | `BSD-3-Clause` | [Vega v2.6.5](https://github.com/vega/vega/blob/v2.6.5/LICENSE) category scales used by Matplotlib's `tab*` maps |
 | `BSD-3-Clause-D3.txt` | `BSD-3-Clause` | [D3 v3.5.17](https://github.com/d3/d3/blob/v3.5.17/LICENSE) color tables for those scales |
 | `Apache-2.0.txt` | `Apache-2.0` | ColorBrewer and Google Turbo palettes (via Matplotlib / rio-tiler); SPDX `Apache-2.0` text |
