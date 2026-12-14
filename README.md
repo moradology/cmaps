@@ -18,54 +18,37 @@ cmaps = { git = "https://github.com/moradology/cmaps" }
 ## Example
 
 ```rust
-use cmaps::{ColorFormula, ColormapName, ColormapSpace, CustomColormap, Rescale, Transparent};
+use cmaps::{ColorFormula, ColormapName, ColormapSpace, CustomColormap, Rescale};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // A named colormap, indexed by a rescaled value.
-    let lut = "viridis".parse::<ColormapName>()?.lut();
-    let rescale = Rescale::new(0.0, 3000.0);
-    let [r, g, b, _] = lut.rgba(rescale.to_index(2350.0));
-
-    // A rio-color formula, on one pixel or on a whole RGBA buffer.
-    let formula: ColorFormula = "Gamma RGB 1.5 Sigmoidal RGB 10 0.35 Saturation 1.2".parse()?;
-    let [r, g, b] = formula.apply([r, g, b]);
-    println!("#{r:02x}{g:02x}{b:02x}");
-    let mut rgba = vec![0u8; 4 * 16];
-    formula.apply_rgba(rgba.as_chunks_mut::<4>().0, Transparent::Skip);
-
-    // A custom ramp, looked up by raw value.
-    let ramp = CustomColormap::linear(
-        [(0.0, [0, 97, 71, 255]), (3000.0, [255, 255, 255, 255])],
-        ColormapSpace::Oklab,
-    )?;
-    let _ = ramp.color_at(1500.0);
+    let elevation = [f32::NAN, 0.0, 1500.0, 3000.0];
+    let mut rgba = [[0u8; 4]; 4];
+    ColormapName::Viridis.lut().apply_f32(&elevation, Rescale::new(0.0, 3000.0), [0; 4], &mut rgba);
+    assert_eq!(rgba[0], [0; 4]); // NaN -> transparent nodata
+    // Grading folded into the LUT: zero per-pixel cost, byte-identical output.
+    let formula: ColorFormula = "Gamma RGB 1.5 Sigmoidal RGB 10 0.35".parse()?;
+    let lut = ColormapName::Viridis.lut().reversed().graded(&formula);
+    assert_eq!(lut.rgba(0)[3], 255);
+    let ramp = CustomColormap::linear([(0.0, [0, 97, 71, 255]), (3000.0, [255; 4])], ColormapSpace::Oklab)?;
+    assert_eq!(ramp.color_at(0.0), [0, 97, 71, 255]); // OKLab-blended ramp
     Ok(())
 }
 ```
 
 `cargo run --example quickstart` runs a similar program.
 
-## What's included
+## What it does
 
-- **Named colormaps (`ColormapName`, `catalog` feature).** The 211 `rio-tiler`/TiTiler
-  names, including `_r` reversed variants, plus `Grayscale` (an exact `0..=255` identity
-  ramp). Parsing trims whitespace, ignores case and accepts the aliases `grey` and `ndvi`.
-  `lut()` decodes only the requested map, once, into a static 64-byte-aligned
-  `ColormapLut`. The LUT has per-entry (`rgba`, `rgb_at`), whole-table (`rgba_table`,
-  `rgba_u32`, `rgb`) and slice (`apply_u8_to_rgba`, `apply_u8_to_rgb`) accessors, plus a
-  lazily built `NodataPalette`.
-- **Custom colormaps (`CustomColormap`).** Discrete, linear (sRGB or OKLab) and interval
-  maps, built in code or, with the `json` feature, from TiTiler JSON (`from_json`). Look
-  up raw values (`color_at`, `apply_f32`) or values rescaled into `0..=255` with `Rescale`.
-- **Color formulas (`ColorFormula`).** Parses `rio-color` operations (`Gamma`,
-  `Sigmoidal`, `Saturation`) and compiles them into per-channel LUTs. Output matches
-  rio-tiler byte for byte. Applies to single pixels or `[[u8; 3]]` / `[[u8; 4]]` slices.
-- **Bivariate colormaps (`Colormap2dName`, `Lut2d`).** 256 × 256 tables built from four
-  corner colors in OKLab, with four presets.
-- **OKLab (`oklab`).** sRGB ↔ OKLab conversion, `lerp_oklab_rgba`, and `LightnessPlan`
-  for relighting a color at fixed chroma.
-- **Typed errors.** `ColormapError` and `ColorFormulaError` carry a `#[non_exhaustive]`
-  kind and a message.
+- **Named colormaps (`ColormapName`, `catalog` feature):** the 211 `rio-tiler`/TiTiler
+  maps (plus `Grayscale`) as static 256-entry `ColormapLut`s, decoded once on demand.
+- **LUT algebra (`ColormapLut`):** `map`, `reversed`, `graded` and `from_fn` build new
+  tables; `apply_f32` and `apply_u8_to_rgba` render slices with explicit nodata.
+- **Custom colormaps (`CustomColormap`):** discrete, linear (sRGB or OKLab) and interval
+  maps, in code or from TiTiler JSON (`json` feature).
+- **Color formulas (`ColorFormula`):** `rio-color` operations, byte-identical to rio-tiler.
+- **Bivariate colormaps (`Colormap2dName`, `Lut2d`):** 256 × 256 OKLab tables, four presets.
+- **OKLab (`oklab`):** sRGB ↔ OKLab, `lerp_oklab_rgba`, `LightnessPlan`.
+- **Typed errors:** `ColormapError` and `ColorFormulaError`.
 
 ## Features and targets
 
@@ -112,7 +95,4 @@ uv run --python 3.12 scripts/check_palette_sources.py   # tables vs. Matplotlib/
 cargo +nightly fuzz run custom_map               # also: formula_buffer
 ```
 
-The [oracle workflow](https://github.com/moradology/cmaps/actions/workflows/oracle.yml) replays recorded rio-tiler 9.4.14 and
-color-operations 0.4.0 outputs against the crate. Before a release, run it manually on
-the candidate commit. Its **Verify release candidate** job must pass on that commit and
-its `v*` tag. The job runs `cargo publish --dry-run` and does not publish.
+Release steps are in [RELEASING.md](RELEASING.md).
