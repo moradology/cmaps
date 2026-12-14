@@ -263,8 +263,9 @@ impl ColorFormula {
     /// Build a single `Sigmoidal` contrast operation on the selected `[R, G, B]` channels.
     ///
     /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `contrast` or `bias` is not finite,
-    /// or if `bias` is outside `[0.0, 1.0]`. Near-zero contrast (`contrast.abs() < 1e-12`) or
-    /// all-`false` channels yields the identity formula.
+    /// or if `bias` is outside `[-f64::EPSILON, 1.0 + f64::EPSILON]` (matching `rio-color` /
+    /// `color-operations`). Near-zero contrast (`contrast.abs() < 1e-12`) or all-`false`
+    /// channels yields the identity formula.
     pub fn sigmoidal(
         channels: impl Into<Channels>,
         contrast: f64,
@@ -274,7 +275,7 @@ impl ColorFormula {
         if !contrast.is_finite() || !bias.is_finite() {
             return Err(bad_argument("sigmoidal contrast and bias must be finite"));
         }
-        if !(0.0..=1.0).contains(&bias) {
+        if !(-f64::EPSILON..=1.0 + f64::EPSILON).contains(&bias) {
             return Err(bad_argument("sigmoidal bias must be in [0, 1]"));
         }
         if contrast.abs() < 1e-12 || !channels.iter().any(|&c| c) {
@@ -289,10 +290,11 @@ impl ColorFormula {
 
     /// Build a single LCH `Saturation` operation.
     ///
-    /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `proportion` is not finite or `< 0.0`.
+    /// Negative values invert chroma, matching `rio-color` / `color-operations`. Errors with
+    /// [`ColorFormulaErrorKind::BadArgument`] if `proportion` is not finite.
     pub fn saturation(proportion: f64) -> Result<Self, ColorFormulaError> {
-        if !proportion.is_finite() || proportion < 0.0 {
-            return Err(bad_argument("saturation value must be finite >= 0"));
+        if !proportion.is_finite() {
+            return Err(bad_argument("saturation value must be finite"));
         }
         Ok(Self {
             stages: vec![ColorStage::Saturation(proportion)],
@@ -389,7 +391,7 @@ impl ColorFormula {
                     if !contrast.is_finite() || !bias.is_finite() {
                         return Err(bad_argument("sigmoidal contrast and bias must be finite"));
                     }
-                    if !(0.0..=1.0).contains(&bias) {
+                    if !(-f64::EPSILON..=1.0 + f64::EPSILON).contains(&bias) {
                         return Err(bad_argument("sigmoidal bias must be in [0, 1]"));
                     }
                     if contrast.abs() >= 1e-12 {
@@ -399,8 +401,8 @@ impl ColorFormula {
                 "saturation" => {
                     let a = args(1, "Saturation <proportion>")?;
                     let sat = parse_number(a[0], "saturation value")?;
-                    if !sat.is_finite() || sat < 0.0 {
-                        return Err(bad_argument("saturation value must be finite >= 0"));
+                    if !sat.is_finite() {
+                        return Err(bad_argument("saturation value must be finite"));
                     }
                     pending.flush(&mut stages);
                     stages.push(ColorStage::Saturation(sat));
@@ -664,8 +666,8 @@ fn apply_lch_saturation([r, g, b]: [u8; 3], sat: f64, lin_lut: &[f64; 256]) -> [
     let z = ((rl * 0.0193339) + (gl * 0.1191920) + (bl * 0.9503041)) / ZN;
     // XYZ -> Lab, chroma scaled.
     // Every 8-bit sRGB triple already reaches its exact {0, 255} asymptotic saturation limit
-    // well before `1e50`; capping prevents `lab_f_inv` cubic overflow and `inf - inf = NaN`.
-    let sat = sat.min(1e50);
+    // well before `1e50`; clamping prevents `lab_f_inv` cubic overflow and `inf - inf = NaN`.
+    let sat = sat.clamp(-1e50, 1e50);
     let (fx, fy, fz) = (lab_f(x), lab_f(y), lab_f(z));
     let l = 116.0 * fy - 16.0;
     let a = 500.0 * (fx - fy) * sat;
