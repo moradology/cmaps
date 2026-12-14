@@ -16,7 +16,7 @@ pub enum ColormapErrorKind {
     /// an array).
     InvalidJson,
     /// A key, stop, bound or colour is malformed (non-integer discrete key, non-finite stop,
-    /// NaN bound, colour that is not `[r, g, b(, a)]` / `#rgb(a)` / `#rrggbb(aa)`).
+    /// NaN bound, empty or reversed interval, colour that is not `[r, g, b(, a)]` / `#rgb(a)` / `#rrggbb(aa)`).
     InvalidEntry,
     /// The colormap has no entries. TiTiler treats `{}` / `[]` as "no colormap"; callers that
     /// want that can match on this kind.

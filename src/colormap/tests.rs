@@ -35,6 +35,10 @@ fn discrete_routes_byte_keys_to_the_dense_table_and_others_to_sparse() {
     };
     assert_eq!(dense.rgba(5), [10, 11, 12, 255]);
     assert_eq!(sparse.len(), 2);
+    let mut entries = sparse.into_iter().collect::<Vec<_>>();
+    entries.sort_unstable();
+    assert_eq!(entries, [(-5, [4, 5, 6, 255]), (256, [7, 8, 9, 255])]);
+    assert!((&sparse).into_iter().eq(sparse.iter()));
     assert!(!sparse.is_empty() && sparse.iter().len() == 2);
     assert!(sparse.iter().all(|(k, _)| !(0..=255).contains(&k)));
     assert_eq!(sparse.get(-5), Some([4, 5, 6, 255]));
@@ -582,17 +586,12 @@ fn flattened_intervals_match_a_linear_scan() {
         (20.0, 30.0, c(4)),
         (10.0, 20.0, c(5)),
         (0.0, 10.0, c(6)),
-        (2.5, 2.5, c(7)),
     ]);
     // Earlier span re-exposed after a later nested one closes.
     assert_interval_parity(&[(0.0, 100.0, c(1)), (40.0, 60.0, c(2))]);
-    // Empty spans (lo > hi and lo == hi) match nothing, even over a real span.
-    assert_interval_parity(&[(0.0, 10.0, c(1)), (8.0, 2.0, c(2)), (5.0, 5.0, c(3))]);
-    assert_interval_parity(&[(9.0, 1.0, c(1))]);
     // Open-ended spans and infinities.
     assert_interval_parity(&[(-inf, 0.0, c(1)), (0.0, inf, c(2))]);
     assert_interval_parity(&[(-inf, inf, c(1)), (0.0, 1.0, c(2))]);
-    assert_interval_parity(&[(inf, inf, c(1)), (-inf, -inf, c(2)), (inf, -inf, c(3))]);
     // Signed zeros and subnormal / extreme bounds.
     assert_interval_parity(&[(-0.0, 1.0, c(1)), (-1.0, 0.0, c(2))]);
     assert_interval_parity(&[(f64::MIN, f64::MAX, c(1)), (f64::from_bits(1), 1.0, c(2))]);
@@ -618,7 +617,7 @@ fn flattened_intervals_match_a_linear_scan_for_4096_spans() {
     let spans: Vec<_> = (0..CustomColormap::MAX_ENTRIES)
         .map(|i| {
             let lo = (next() % 1500) as f64 * 0.5;
-            let hi = (next() % 1500) as f64 * 0.5; // may be <= lo: an empty span
+            let hi = lo + (1 + next() % 1500) as f64 * 0.5;
             (lo, hi, [i as u8, (i >> 8) as u8, 7, 255])
         })
         .collect();
@@ -629,4 +628,22 @@ fn flattened_intervals_match_a_linear_scan_for_4096_spans() {
         let key = f64::from(k) * 0.5;
         assert_eq!(cmap.color_at(key), reference_interval(&spans, key), "{key}");
     }
+}
+
+#[test]
+fn interval_bounds_must_be_strictly_increasing() {
+    let inf = f64::INFINITY;
+    for (lo, hi) in [
+        (5., 5.),
+        (8., 2.),
+        (-0., 0.),
+        (inf, inf),
+        (-inf, -inf),
+        (inf, -inf),
+        (0., f64::NAN),
+    ] {
+        let err = CustomColormap::intervals([(0., 10., WHITE), (lo, hi, BLACK)]).unwrap_err();
+        assert_eq!(err.kind(), ColormapErrorKind::InvalidEntry);
+    }
+    assert_interval_parity(&[(-inf, -1., BLACK), (-1., 1., WHITE), (1., inf, BLACK)]);
 }

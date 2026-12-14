@@ -54,7 +54,7 @@ enum Repr {
 
 /// Interval spans as given, plus a flattened lookup table built from them.
 ///
-/// `bounds` holds the distinct, ascending, non-NaN span bounds (empty spans contribute none).
+/// `bounds` holds the distinct, ascending, non-NaN span bounds.
 /// `colors[j]` is the colour of keys with exactly `j` bounds `<= key`: `colors[0]` (below every
 /// bound) and `colors[bounds.len()]` (at or above the last) are transparent, and
 /// `colors[j]` is the last-wins colour of `[bounds[j - 1], bounds[j])` otherwise. NaN has no
@@ -67,12 +67,11 @@ struct Intervals {
 }
 
 impl Intervals {
-    /// `spans` must not contain NaN bounds.
+    /// `spans` must have strictly increasing bounds within each pair.
     fn new(spans: Vec<(f64, f64, [u8; 4])>) -> Self {
         // `+ 0.0` canonicalises -0.0, which compares equal to 0.0.
         let mut bounds: Vec<f64> = spans
             .iter()
-            .filter(|&&(lo, hi, _)| lo < hi)
             .flat_map(|&(lo, hi, _)| [lo + 0.0, hi + 0.0])
             .collect();
         bounds.sort_by(f64::total_cmp);
@@ -83,10 +82,8 @@ impl Intervals {
         let mut opens = vec![Vec::new(); bounds.len()];
         let mut closes = vec![Vec::new(); bounds.len()];
         for (i, &(lo, hi, _)) in spans.iter().enumerate() {
-            if lo < hi {
-                opens[index(lo)].push(i);
-                closes[index(hi)].push(i);
-            }
+            opens[index(lo)].push(i);
+            closes[index(hi)].push(i);
         }
         let mut open = BTreeSet::new();
         let mut colors = vec![[0u8; 4]; bounds.len() + 1];
@@ -182,7 +179,43 @@ impl<'a> DiscreteSparse<'a> {
 
     /// `(key, rgba)` entries in unspecified order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (i64, [u8; 4])> + 'a {
-        self.map.iter().map(|(&k, &c)| (k, c))
+        (*self).into_iter()
+    }
+}
+
+/// Iterator over sparse class keys and their colours in unspecified order.
+#[derive(Debug, Clone)]
+pub struct DiscreteSparseIter<'a>(std::collections::hash_map::Iter<'a, i64, [u8; 4]>);
+
+impl Iterator for DiscreteSparseIter<'_> {
+    type Item = (i64, [u8; 4]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(&key, &color)| (key, color))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for DiscreteSparseIter<'_> {}
+
+impl<'a> IntoIterator for DiscreteSparse<'a> {
+    type Item = (i64, [u8; 4]);
+    type IntoIter = DiscreteSparseIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        DiscreteSparseIter(self.map.iter())
+    }
+}
+
+impl<'a> IntoIterator for &DiscreteSparse<'a> {
+    type Item = (i64, [u8; 4]);
+    type IntoIter = DiscreteSparseIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        (*self).into_iter()
     }
 }
 
@@ -304,16 +337,16 @@ impl CustomColormap {
     /// keys in no span map to transparent black.
     ///
     /// Errors: [`ColormapErrorKind::Empty`] for no spans, [`ColormapErrorKind::TooManyEntries`]
-    /// for more than [`Self::MAX_ENTRIES`], and [`ColormapErrorKind::InvalidEntry`] for a NaN
-    /// bound.
+    /// for more than [`Self::MAX_ENTRIES`], and [`ColormapErrorKind::InvalidEntry`] unless
+    /// every span satisfies `min < max` (excluding NaN).
     pub fn intervals(
         spans: impl IntoIterator<Item = (f64, f64, [u8; 4])>,
     ) -> Result<Self, ColormapError> {
         let spans = collect_capped(spans, "interval colormap")?;
-        if spans.iter().any(|(lo, hi, _)| lo.is_nan() || hi.is_nan()) {
+        if !spans.iter().all(|(lo, hi, _)| lo < hi) {
             return Err(ColormapError::new(
                 ColormapErrorKind::InvalidEntry,
-                "interval bounds must not be NaN",
+                "interval bounds must satisfy min < max",
             ));
         }
         Ok(Self {
@@ -671,7 +704,7 @@ impl Rescale {
     /// Degenerate ranges — an empty range (`min == max`) or any non-finite bound (`NaN`,
     /// `±Infinity`) — map every input value consistently to `0.0` (index `0`).
     #[inline(always)]
-    pub fn new(min: f64, max: f64) -> Self {
+    pub const fn new(min: f64, max: f64) -> Self {
         Self { min, max }
     }
 
@@ -830,7 +863,7 @@ fn to_index_exact_boundary(v: f64, min: f64, max: f64, mut k: u8, reversed: bool
 }
 
 /// Colour space in which linear ramps are interpolated.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ColormapSpace {
     /// Per-channel sRGB lerp (TiTiler default).
     #[default]
