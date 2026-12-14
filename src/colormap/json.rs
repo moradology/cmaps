@@ -244,12 +244,159 @@ fn parse_object_entries<'a>(
     }
 }
 
-fn parse_interval_array(arr: &[Value]) -> Result<CustomColormap, ColormapError> {
+fn parse_interval_array(
+    arr: &[Value],
+    inf_tag: Option<&str>,
+) -> Result<CustomColormap, ColormapError> {
     let spans = arr
         .iter()
-        .map(parse_interval)
+        .map(|item| parse_interval(item, inf_tag))
         .collect::<Result<Vec<_>, ColormapError>>()?;
     CustomColormap::intervals(spans)
+}
+
+/// Whether `b` can appear immediately before a JSON value token.
+fn is_json_value_prefix(b: u8) -> bool {
+    matches!(b, b'[' | b'{' | b',' | b':' | b' ' | b'\t' | b'\r' | b'\n')
+}
+
+/// Whether `b` can appear immediately after a JSON value token.
+fn is_json_value_suffix(b: u8) -> bool {
+    matches!(b, b']' | b'}' | b',' | b':' | b' ' | b'\t' | b'\r' | b'\n')
+}
+
+/// Scan an RFC 8259 JSON number starting at `bytes[start]`. Returns the end offset if valid.
+fn scan_json_number(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    if bytes.get(i) == Some(&b'-') {
+        i += 1;
+    }
+    match bytes.get(i).copied() {
+        Some(b'0') => {
+            i += 1;
+            if matches!(bytes.get(i), Some(b'0'..=b'9')) {
+                return None;
+            }
+        }
+        Some(b'1'..=b'9') => {
+            i += 1;
+            while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+                i += 1;
+            }
+        }
+        _ => return None,
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        let frac_start = i;
+        while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+            i += 1;
+        }
+        if i == frac_start {
+            return None;
+        }
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let exp_start = i;
+        while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+            i += 1;
+        }
+        if i == exp_start {
+            return None;
+        }
+    }
+    Some(i)
+}
+
+/// Rewrite Python/TiTiler non-finite numeric tokens (`Infinity`, `-Infinity`, and overflowing
+/// RFC 8259 float literals such as `1e999` / `-1e999`) outside JSON strings into unforgeable
+/// sentinel objects `{"<tag>": 1}` / `{"<tag>": -1}` so `serde_json` can still validate the
+/// rest of the document. Returns `None` if no such token is present.
+fn rewrite_nonfinite_numbers(s: &str) -> Option<(String, String)> {
+    let mut tag = String::from("__cmaps_inf");
+    while s.contains(&tag) {
+        tag.push('_');
+    }
+    let pos_sentinel = format!(r#"{{"{tag}":1}}"#);
+    let neg_sentinel = format!(r#"{{"{tag}":-1}}"#);
+
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut changed = false;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            let start = i;
+            i += 1;
+            let mut escaped = false;
+            while i < bytes.len() {
+                let c = bytes[i];
+                i += 1;
+                if escaped {
+                    escaped = false;
+                } else if c == b'\\' {
+                    escaped = true;
+                } else if c == b'"' {
+                    break;
+                }
+            }
+            out.push_str(&s[start..i]);
+            continue;
+        }
+
+        let prev_ok = i == 0 || is_json_value_prefix(bytes[i - 1]);
+        if prev_ok {
+            if s[i..].starts_with("Infinity") {
+                let end = i + "Infinity".len();
+                if end == bytes.len() || is_json_value_suffix(bytes[end]) {
+                    out.push_str(&pos_sentinel);
+                    changed = true;
+                    i = end;
+                    continue;
+                }
+            } else if s[i..].starts_with("-Infinity") {
+                let end = i + "-Infinity".len();
+                if end == bytes.len() || is_json_value_suffix(bytes[end]) {
+                    out.push_str(&neg_sentinel);
+                    changed = true;
+                    i = end;
+                    continue;
+                }
+            } else if (b == b'-' || b.is_ascii_digit())
+                && let Some(end) = scan_json_number(bytes, i)
+                && (end == bytes.len() || is_json_value_suffix(bytes[end]))
+            {
+                let tok = &s[i..end];
+                if let Ok(f) = tok.parse::<f64>()
+                    && f.is_infinite()
+                {
+                    out.push_str(if f.is_sign_positive() {
+                        &pos_sentinel
+                    } else {
+                        &neg_sentinel
+                    });
+                    changed = true;
+                    i = end;
+                    continue;
+                }
+                out.push_str(tok);
+                i = end;
+                continue;
+            }
+        }
+
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    changed.then_some((out, tag))
 }
 
 impl CustomColormap {
@@ -316,12 +463,27 @@ impl CustomColormap {
                 BAD_CONTAINER_MSG,
             ));
         }
-        let doc: RawDocument = serde_json::from_str(s).map_err(|e| {
-            ColormapError::new(
-                ColormapErrorKind::InvalidJson,
-                format!("invalid colormap JSON: {e}"),
-            )
-        })?;
+        let (doc, inf_tag) = match serde_json::from_str::<RawDocument>(s) {
+            Ok(doc) => (doc, None),
+            Err(first_err) => {
+                if first == Some(b'[')
+                    && let Some((rewritten, tag)) = rewrite_nonfinite_numbers(s)
+                {
+                    let doc = serde_json::from_str::<RawDocument>(&rewritten).map_err(|e| {
+                        ColormapError::new(
+                            ColormapErrorKind::InvalidJson,
+                            format!("invalid colormap JSON: {e}"),
+                        )
+                    })?;
+                    (doc, Some(tag))
+                } else {
+                    return Err(ColormapError::new(
+                        ColormapErrorKind::InvalidJson,
+                        format!("invalid colormap JSON: {first_err}"),
+                    ));
+                }
+            }
+        };
         match doc {
             RawDocument::Object { entries, total } => {
                 check_entry_count(total)?;
@@ -329,7 +491,7 @@ impl CustomColormap {
             }
             RawDocument::Array { items, total } => {
                 check_entry_count(total)?;
-                parse_interval_array(&items)
+                parse_interval_array(&items, inf_tag.as_deref())
             }
             RawDocument::Other => Err(ColormapError::new(
                 ColormapErrorKind::InvalidJson,
@@ -353,7 +515,7 @@ impl CustomColormap {
             }
             Value::Array(arr) => {
                 check_entry_count(arr.len())?;
-                parse_interval_array(arr)
+                parse_interval_array(arr, None)
             }
             _ => Err(ColormapError::new(
                 ColormapErrorKind::InvalidJson,
@@ -363,8 +525,30 @@ impl CustomColormap {
     }
 }
 
+/// Extract a numeric interval bound, including rewritten `±Infinity` sentinels.
+fn parse_interval_bound(v: &Value, inf_tag: Option<&str>) -> Option<f64> {
+    if let Some(f) = v.as_f64() {
+        return Some(f);
+    }
+    if let Some(tag) = inf_tag
+        && let Some(obj) = v.as_object()
+        && obj.len() == 1
+        && let Some(sign) = obj.get(tag).and_then(Value::as_i64)
+    {
+        return match sign {
+            1 => Some(f64::INFINITY),
+            -1 => Some(f64::NEG_INFINITY),
+            _ => None,
+        };
+    }
+    None
+}
+
 /// One `[[min, max], color]` interval entry.
-fn parse_interval(item: &Value) -> Result<(f64, f64, [u8; 4]), ColormapError> {
+fn parse_interval(
+    item: &Value,
+    inf_tag: Option<&str>,
+) -> Result<(f64, f64, [u8; 4]), ColormapError> {
     let [bounds, color] = item.as_array().map(Vec::as_slice).unwrap_or_default() else {
         return Err(invalid_entry(
             "interval colormap entries must be [[min, max], color]".into(),
@@ -375,7 +559,10 @@ fn parse_interval(item: &Value) -> Result<(f64, f64, [u8; 4]), ColormapError> {
             "interval colormap bounds must be [min, max]".into(),
         ));
     };
-    let (Some(lo), Some(hi)) = (lo.as_f64(), hi.as_f64()) else {
+    let (Some(lo), Some(hi)) = (
+        parse_interval_bound(lo, inf_tag),
+        parse_interval_bound(hi, inf_tag),
+    ) else {
         return Err(invalid_entry("interval bounds must be numbers".into()));
     };
     let rgba = parse_rgba(color)

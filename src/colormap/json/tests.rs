@@ -308,3 +308,69 @@ fn json_interval_lower_bound_roundtrips_without_double_rounding_44() {
     .unwrap();
     assert_eq!(cmap.color_at(lo), [255, 0, 0, 255]);
 }
+
+#[test]
+fn json_intervals_accept_infinity_and_overflowing_bounds_65() {
+    let expected = CustomColormap::intervals([
+        (f64::NEG_INFINITY, 0.0, [0, 0, 255, 255]),
+        (0.0, f64::INFINITY, [255, 0, 0, 255]),
+    ])
+    .unwrap();
+
+    for doc in [
+        r##"[[[-Infinity,0],"#00f"],[[0,Infinity],"#f00"]]"##,
+        r##"[[[-1e999,0],"#00f"],[[0,1e999],"#f00"]]"##,
+        r##"[ [ [ -Infinity , 0 ] , "#00f" ] , [ [ 0 , 1.5E+400 ] , "#f00" ] ]"##,
+    ] {
+        let cmap = parse(doc, JsonKind::Discrete);
+        assert_eq!(cmap, expected, "{doc}");
+        assert_eq!(cmap.color_at(f64::NEG_INFINITY), [0, 0, 255, 255], "{doc}");
+        assert_eq!(cmap.color_at(-1e300), [0, 0, 255, 255], "{doc}");
+        assert_eq!(cmap.color_at(0.0), [255, 0, 0, 255], "{doc}");
+        assert_eq!(cmap.color_at(1e300), [255, 0, 0, 255], "{doc}");
+        assert_eq!(cmap.color_at(f64::INFINITY), [0; 4], "{doc}");
+        assert_eq!(cmap.color_at(f64::NAN), [0; 4], "{doc}");
+    }
+
+    let all = parse(r##"[[[-Infinity,Infinity],"#0f0"]]"##, JsonKind::Discrete);
+    assert_eq!(all.color_at(-1e300), [0, 255, 0, 255]);
+    assert_eq!(all.color_at(1e300), [0, 255, 0, 255]);
+
+    // Invalid ordering, sentinel forgery, stringified Infinity, or Infinity in colour channels
+    // must still be rejected as InvalidEntry.
+    for bad in [
+        r##"[[[Infinity,-Infinity],"#00f"]]"##,
+        r##"[[[Infinity,Infinity],"#00f"]]"##,
+        r##"[[[0,1],[Infinity,0,0]]]"##,
+        r##"[[["Infinity",0],"#00f"]]"##,
+        r##"[[["-Infinity",Infinity],"#00f"]]"##,
+        r##"[[[{"__cmaps_inf":1},Infinity],"#00f"]]"##,
+        r##"[[[0,1e-999],"#00f"]]"##,
+    ] {
+        assert_eq!(
+            kind_of(bad, JsonKind::Discrete),
+            ColormapErrorKind::InvalidEntry,
+            "{bad}"
+        );
+    }
+
+    // Malformed non-JSON tokens and bare scalars must still be rejected as InvalidJson.
+    for bad in [
+        "Infinity",
+        "-Infinity",
+        "1e999",
+        r##"[[[+Infinity,0],"#00f"]]"##,
+        r##"[[[infinity,0],"#00f"]]"##,
+        r##"[[[Infinityx,0],"#00f"]]"##,
+        r##"[[[01e999,0],"#00f"]]"##,
+        r##"[[[1e999x,0],"#00f"]]"##,
+        r##"[[[NaN,0],"#00f"]]"##,
+        r##"[[[-Infinity,0],"#00f"]"##,
+    ] {
+        assert_eq!(
+            kind_of(bad, JsonKind::Discrete),
+            ColormapErrorKind::InvalidJson,
+            "{bad}"
+        );
+    }
+}

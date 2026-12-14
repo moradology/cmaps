@@ -142,18 +142,27 @@ fn rescale_matches_the_exact_reference_index_for_index() {
     }
 }
 
-/// Regression oracle for #39: `Rescale::to_index` must not prematurely select index 255
-/// for strictly interior values or round interior boundary neighbors upward (e.g. `(-1, 2)`
-/// at `1.0_f64.next_down()` -> exact `169`, currently `170`).
+/// Regression oracle for #65: `Rescale::to_index` must agree with `rio_tiler.utils.linear_rescale`
+/// and `Rescale::to_byte` truncated across all 256 bin edges `k / 255.0` and `0.6`.
 #[test]
-fn rescale_interior_boundary_matches_exact_rational_39() {
-    let r = Rescale::new(-1.0, 2.0);
-    let v = 1.0_f64.next_down();
-    assert_eq!(
-        r.to_index(v),
-        169,
-        "exact rational truncation of (v+1)/3*255 is 169"
-    );
+fn rescale_to_index_matches_rio_tiler_bin_edges_65() {
+    let r = Rescale::new(0.0, 1.0);
+    for k in 0..=255u8 {
+        let v = f64::from(k) / 255.0;
+        assert_eq!(
+            r.to_index(v),
+            k,
+            "rio_tiler.utils.linear_rescale((0, 1)) maps {k}/255.0 to {k}"
+        );
+        assert_eq!(
+            r.to_index(v),
+            r.to_byte(v) as u8,
+            "to_index == to_byte as u8"
+        );
+    }
+    assert_eq!(r.to_byte(0.6), 153.0);
+    assert_eq!(r.to_index(0.6), 153);
+    assert_eq!(Rescale::new(-1.0, 2.0).to_index(1.0_f64.next_down()), 170);
 }
 
 /// Regression oracle for #45: `Lut2d::lookup` must not double-round `f32 * 255.0` onto

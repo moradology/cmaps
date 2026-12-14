@@ -470,44 +470,54 @@ fn linear_stops_return_exact_rgba_at_interior_stops_in_srgb_and_oklab() {
 }
 
 #[test]
-fn rescale_to_index_exact_rational_at_boundaries_and_interior() {
-    // Interior boundary neighbor: (-1, 2) at 1.0.next_down() -> exact 169, at 1.0 -> 170.
-    let r = Rescale::new(-1.0, 2.0);
-    assert_eq!(r.to_index(1.0_f64.next_down()), 169);
-    assert_eq!(r.to_index(1.0), 170);
-    assert_eq!(r.to_index(1.0_f64.next_up()), 170);
+fn rescale_to_index_matches_to_byte_and_rio_tiler_on_bin_edges() {
+    // Regression for #65: Rescale::to_index must agree with rio_tiler.utils.linear_rescale
+    // and Rescale::to_byte truncated on every bin edge k / 255.0 (k = 0..=255) and 0.6.
+    let unit = Rescale::new(0.0, 1.0);
+    for k in 0..=255u8 {
+        let v = f64::from(k) / 255.0;
+        assert_eq!(unit.to_index(v), k, "k={k} (v={v})");
+        assert_eq!(unit.to_index(v), unit.to_byte(v) as u8, "k={k}");
+    }
+    assert_eq!(unit.to_byte(0.6), 153.0);
+    assert_eq!(unit.to_index(0.6), 153);
+    assert_eq!(unit.to_index(1.0_f64.next_down()), 254);
+    assert_eq!(unit.to_index(1.0), 255);
 
-    // Strictly interior values near max must never prematurely round to 255.
-    assert_eq!(
-        Rescale::new(-1.0, 0.0).to_index(-f64::from_bits(0x3c30_0000_0000_0000)),
-        254
-    );
-    assert_eq!(Rescale::new(0.0, 1.0).to_index(1.0_f64.next_down()), 254);
-    assert_eq!(Rescale::new(0.0, 1.0).to_index(1.0), 255);
-    assert_eq!(
-        Rescale::new(-f64::MAX, f64::MAX).to_index(f64::MAX.next_down()),
-        254
-    );
-    assert_eq!(Rescale::new(-f64::MAX, f64::MAX).to_index(f64::MAX), 255);
-
-    // Subnormal range near upper bound.
+    // Consistency with to_byte truncation across forward, reversed, extreme, and subnormal ranges.
     let tiny10 = f64::from_bits(10);
-    assert_eq!(Rescale::new(0.0, tiny10).to_index(tiny10.next_down()), 229);
-    assert_eq!(Rescale::new(0.0, tiny10).to_index(tiny10), 255);
     let tiny1000 = f64::from_bits(1000);
-    assert_eq!(
-        Rescale::new(0.0, tiny1000).to_index(tiny1000.next_down()),
-        254
-    );
-    assert_eq!(Rescale::new(0.0, tiny1000).to_index(tiny1000), 255);
-
-    // Reversed range: min > max.
-    let rev = Rescale::new(2.0, -1.0);
-    assert_eq!(rev.to_index(0.0_f64.next_up()), 169);
-    assert_eq!(rev.to_index(0.0), 170);
-    assert_eq!(rev.to_index((-1.0_f64).next_up()), 254);
-    assert_eq!(rev.to_index(-1.0), 255);
-    assert_eq!(rev.to_index(2.0), 0);
+    let cases = [
+        (
+            Rescale::new(-1.0, 2.0),
+            vec![1.0_f64.next_down(), 1.0, 1.0_f64.next_up()],
+        ),
+        (
+            Rescale::new(2.0, -1.0),
+            vec![0.0_f64.next_up(), 0.0, (-1.0_f64).next_up(), -1.0, 2.0],
+        ),
+        (
+            Rescale::new(-f64::MAX, f64::MAX),
+            vec![-f64::MAX, 0.0, f64::MAX.next_down(), f64::MAX],
+        ),
+        (Rescale::new(0.0, tiny10), vec![tiny10.next_down(), tiny10]),
+        (
+            Rescale::new(0.0, tiny1000),
+            vec![tiny1000.next_down(), tiny1000],
+        ),
+    ];
+    for (r, probes) in cases {
+        for v in probes {
+            assert_eq!(
+                r.to_index(v),
+                r.to_byte(v) as u8,
+                "range=({}, {}) v={v:e}",
+                r.min(),
+                r.max()
+            );
+        }
+        assert_eq!(r.to_index(f64::NAN), 0);
+    }
 }
 
 /// The specification: the last span with `lo <= key < hi`, else transparent.

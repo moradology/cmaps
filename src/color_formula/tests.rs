@@ -29,7 +29,8 @@ fn errors_carry_a_kind() {
     assert_eq!(kind("Gamma RGB x"), ColorFormulaErrorKind::BadArgument);
     assert_eq!(kind("Gamma RGB 0"), ColorFormulaErrorKind::BadArgument);
     assert_eq!(kind("Sigmoidal RGB 10"), ColorFormulaErrorKind::BadArgument);
-    assert_eq!(kind("Saturation -1"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Saturation NaN"), ColorFormulaErrorKind::BadArgument);
+    assert_eq!(kind("Saturation inf"), ColorFormulaErrorKind::BadArgument);
     assert_eq!(kind("Contrast RGB 2"), ColorFormulaErrorKind::UnknownOp);
     let long = "Gamma RGB 1.5 ".repeat(200);
     assert_eq!(kind(&long), ColorFormulaErrorKind::TooLong);
@@ -151,8 +152,18 @@ fn from_str_default_and_programmatic_constructors_match_parse() {
         ColorFormulaErrorKind::BadArgument
     );
     assert_eq!(
-        ColorFormula::saturation(-0.1).unwrap_err().kind(),
+        ColorFormula::saturation(f64::NAN).unwrap_err().kind(),
         ColorFormulaErrorKind::BadArgument
+    );
+    assert_eq!(
+        ColorFormula::saturation(f64::NEG_INFINITY)
+            .unwrap_err()
+            .kind(),
+        ColorFormulaErrorKind::BadArgument
+    );
+    assert_eq!(
+        ColorFormula::saturation(-1.0).unwrap(),
+        ColorFormula::parse("Saturation -1").unwrap()
     );
 
     // Stage limit enforced on `then`.
@@ -228,4 +239,66 @@ fn channels_and_arrays_are_interchangeable_in_builders() {
             .unwrap()
             .is_identity()
     );
+}
+
+#[test]
+fn negative_saturation_and_sigmoidal_bias_epsilon_match_color_operations_65() {
+    let pixels = [[200, 100, 50], [50, 150, 200], [0, 0, 0], [255, 255, 255]];
+
+    // Expected outputs recorded directly from color-operations 0.4.0.
+    let cases: &[(&str, [[u8; 3]; 4])] = &[
+        (
+            "saturation -1",
+            [[0, 147, 205], [178, 132, 81], [0, 0, 0], [255, 254, 255]],
+        ),
+        (
+            "saturation -2",
+            [[0, 164, 255], [202, 122, 0], [0, 0, 0], [255, 254, 255]],
+        ),
+        (
+            "saturation -1e60",
+            [[0, 255, 255], [255, 0, 255], [0, 0, 0], [255, 0, 255]],
+        ),
+        (
+            "sigmoidal RGB 10 -1e-17",
+            [[254, 245, 192], [192, 253, 254], [0, 0, 0], [255, 255, 255]],
+        ),
+        (
+            "sigmoidal RGB 10 1.0000000000000002",
+            [[52, 1, 0], [0, 8, 52], [0, 0, 0], [255, 255, 255]],
+        ),
+    ];
+
+    for &(formula, expected) in cases {
+        let f = ColorFormula::parse(formula).unwrap();
+        for (&px, &want) in pixels.iter().zip(&expected) {
+            assert_eq!(f.apply(px), want, "{formula} on {px:?}");
+        }
+    }
+
+    // Programmatic constructors accept the same bounds and reject beyond epsilon.
+    assert_eq!(
+        ColorFormula::sigmoidal(Channels::RGB, 10.0, -1e-17).unwrap(),
+        ColorFormula::parse("sigmoidal RGB 10 -1e-17").unwrap()
+    );
+    assert_eq!(
+        ColorFormula::sigmoidal(Channels::RGB, 10.0, 1.0 + f64::EPSILON).unwrap(),
+        ColorFormula::parse("sigmoidal RGB 10 1.0000000000000002").unwrap()
+    );
+    for bad_bias in [-1e-15, 1.0 + 2.0 * f64::EPSILON] {
+        assert_eq!(
+            ColorFormula::sigmoidal(Channels::RGB, 10.0, bad_bias)
+                .unwrap_err()
+                .kind(),
+            ColorFormulaErrorKind::BadArgument,
+            "bad_bias={bad_bias:e}"
+        );
+        assert_eq!(
+            ColorFormula::parse(&format!("sigmoidal RGB 10 {bad_bias:e}"))
+                .unwrap_err()
+                .kind(),
+            ColorFormulaErrorKind::BadArgument,
+            "parse bad_bias={bad_bias:e}"
+        );
+    }
 }
