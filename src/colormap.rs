@@ -2,7 +2,7 @@
 
 use crate::error::{ColormapError, ColormapErrorKind};
 use crate::lut::ColormapLut;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 #[cfg(feature = "json")]
 mod json;
@@ -49,7 +49,74 @@ enum Repr {
         interp: Interp,
     },
     /// Half-open `[min, max)` spans in input order; the last match wins.
-    Intervals(Vec<(f64, f64, [u8; 4])>),
+    Intervals(Intervals),
+}
+
+/// Interval spans as given, plus a flattened lookup table built from them.
+///
+/// `bounds` holds the distinct, ascending, non-NaN span bounds (empty spans contribute none).
+/// `colors[j]` is the colour of keys with exactly `j` bounds `<= key`: `colors[0]` (below every
+/// bound) and `colors[bounds.len()]` (at or above the last) are transparent, and
+/// `colors[j]` is the last-wins colour of `[bounds[j - 1], bounds[j])` otherwise. NaN has no
+/// bound `<= key`, so it lands in `colors[0]`.
+#[derive(Debug, Clone, PartialEq)]
+struct Intervals {
+    spans: Vec<(f64, f64, [u8; 4])>,
+    bounds: Vec<f64>,
+    colors: Vec<[u8; 4]>,
+}
+
+impl Intervals {
+    /// `spans` must not contain NaN bounds.
+    fn new(spans: Vec<(f64, f64, [u8; 4])>) -> Self {
+        // `+ 0.0` canonicalises -0.0, which compares equal to 0.0.
+        let mut bounds: Vec<f64> = spans
+            .iter()
+            .filter(|&&(lo, hi, _)| lo < hi)
+            .flat_map(|&(lo, hi, _)| [lo + 0.0, hi + 0.0])
+            .collect();
+        bounds.sort_by(f64::total_cmp);
+        bounds.dedup();
+        let index = |x: f64| bounds.partition_point(|&b| b < x + 0.0);
+        // Spans opening / closing at each bound, swept left to right with the set of open
+        // spans; the highest input index among them is the last match.
+        let mut opens = vec![Vec::new(); bounds.len()];
+        let mut closes = vec![Vec::new(); bounds.len()];
+        for (i, &(lo, hi, _)) in spans.iter().enumerate() {
+            if lo < hi {
+                opens[index(lo)].push(i);
+                closes[index(hi)].push(i);
+            }
+        }
+        let mut open = BTreeSet::new();
+        let mut colors = vec![[0u8; 4]; bounds.len() + 1];
+        for k in 0..bounds.len() {
+            for &i in &closes[k] {
+                open.remove(&i);
+            }
+            open.extend(opens[k].iter().copied());
+            if let Some(&i) = open.last() {
+                colors[k + 1] = spans[i].2;
+            }
+        }
+        Self {
+            spans,
+            bounds,
+            colors,
+        }
+    }
+
+    #[inline]
+    fn lookup(&self, key: f64) -> [u8; 4] {
+        self.colors[self.bounds.partition_point(|&b| b <= key)]
+    }
+
+    #[inline]
+    fn lookup_i64(&self, key: i64) -> [u8; 4] {
+        self.colors[self
+            .bounds
+            .partition_point(|&b| cmp_i64_f64(key, b).is_ge())]
+    }
 }
 
 /// How a linear ramp blends between stops.
@@ -150,7 +217,7 @@ fn collect_capped<T>(
 impl CustomColormap {
     /// Largest number of entries (classes, stops, or intervals) a colormap may have.
     ///
-    /// Interval lookup scans every interval per pixel, so this bounds per-pixel cost.
+    /// Bounds memory and construction cost (interval lookup itself is `O(log n)`).
     pub const MAX_ENTRIES: usize = 4096;
 
     /// Exact class map from `(key, rgba)` entries. When a key repeats, the last entry wins;
@@ -250,7 +317,7 @@ impl CustomColormap {
             ));
         }
         Ok(Self {
-            repr: Repr::Intervals(spans),
+            repr: Repr::Intervals(Intervals::new(spans)),
         })
     }
 
@@ -265,7 +332,8 @@ impl CustomColormap {
     ///
     /// * Discrete: exact match on an integral key; fractional and NaN keys, and keys without
     ///   a class, are transparent black. For a rescaled lookup prefer [`Self::color_at_rescaled`].
-    /// * Linear: blended between the enclosing stops, clamped to the end colours.
+    /// * Linear: blended between the enclosing stops, clamped to the end colours; a NaN key is
+    ///   transparent black.
     /// * Intervals: the last span with `min <= key < max`, else transparent black.
     ///
     /// # Integer keys beyond `2^53`
@@ -280,7 +348,7 @@ impl CustomColormap {
         match &self.repr {
             Repr::Discrete { dense, sparse } => discrete_lookup(dense, sparse, key),
             Repr::Linear { stops, interp } => lerp_stops(stops, interp, key),
-            Repr::Intervals(spans) => interval_lookup(spans, key),
+            Repr::Intervals(spans) => spans.lookup(key),
         }
     }
 
@@ -310,7 +378,7 @@ impl CustomColormap {
         match &self.repr {
             Repr::Discrete { dense, sparse } => discrete_get(dense, sparse, key),
             Repr::Linear { stops, interp } => lerp_stops(stops, interp, key as f64),
-            Repr::Intervals(spans) => interval_lookup_i64(spans, key),
+            Repr::Intervals(spans) => spans.lookup_i64(key),
         }
     }
 
@@ -324,7 +392,7 @@ impl CustomColormap {
         match &self.repr {
             Repr::Discrete { dense, .. } => dense.rgba(rescale.to_index(v)),
             Repr::Linear { stops, interp } => lerp_stops(stops, interp, rescale.to_byte(v)),
-            Repr::Intervals(spans) => interval_lookup(spans, rescale.to_byte(v)),
+            Repr::Intervals(spans) => spans.lookup(rescale.to_byte(v)),
         }
     }
 
@@ -379,7 +447,7 @@ impl CustomColormap {
             }
             Repr::Intervals(spans) => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = interval_lookup(spans, f64::from(v));
+                    *out = spans.lookup(f64::from(v));
                 }
             }
         }
@@ -426,7 +494,7 @@ impl CustomColormap {
             }
             Repr::Intervals(spans) => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = interval_lookup(spans, rescale.to_byte(f64::from(v)));
+                    *out = spans.lookup(rescale.to_byte(f64::from(v)));
                 }
             }
         }
@@ -447,7 +515,7 @@ impl CustomColormap {
                     Interp::Oklab(_) => ColormapSpace::Oklab,
                 },
             },
-            Repr::Intervals(spans) => ColormapView::Intervals(spans),
+            Repr::Intervals(spans) => ColormapView::Intervals(&spans.spans),
         }
     }
 
@@ -484,15 +552,6 @@ fn discrete_lookup(dense: &ColormapLut, sparse: &HashMap<i64, [u8; 4]>, key: f64
     discrete_get(dense, sparse, key as i64)
 }
 
-#[inline]
-fn interval_lookup(spans: &[(f64, f64, [u8; 4])], key: f64) -> [u8; 4] {
-    spans
-        .iter()
-        .rev()
-        .find(|&&(lo, hi, _)| key >= lo && key < hi)
-        .map_or([0; 4], |&(_, _, rgba)| rgba)
-}
-
 /// Exact ordering of the integer `k` against a non-NaN `x`, without rounding `k` to `f64`.
 #[inline]
 fn cmp_i64_f64(k: i64, x: f64) -> std::cmp::Ordering {
@@ -510,16 +569,6 @@ fn cmp_i64_f64(k: i64, x: f64) -> std::cmp::Ordering {
             Ordering::Equal
         })
     }
-}
-
-/// [`interval_lookup`] for an integer key, comparing against the bounds exactly.
-#[inline]
-fn interval_lookup_i64(spans: &[(f64, f64, [u8; 4])], key: i64) -> [u8; 4] {
-    spans
-        .iter()
-        .rev()
-        .find(|&&(lo, hi, _)| cmp_i64_f64(key, lo).is_ge() && cmp_i64_f64(key, hi).is_lt())
-        .map_or([0; 4], |&(_, _, rgba)| rgba)
 }
 
 /// `(x - lo) / (hi - lo)`. Ordinary differences are used when the span is finite (halving
@@ -554,8 +603,8 @@ fn lerp_stops_srgb(stops: &[(f64, [u8; 4])], x: f64) -> [u8; 4] {
     }
     let hi = stops.partition_point(|&(k, _)| k < x);
     if hi == 0 {
-        // Only reachable for NaN `x`.
-        return stops[0].1;
+        // Only reachable for NaN `x`: transparent, not an end colour.
+        return [0; 4];
     }
     let ((k0, c0), (k1, c1)) = (stops[hi - 1], stops[hi]);
     if x == k1 {
@@ -577,8 +626,8 @@ fn lerp_stops_oklab(stops: &[(f64, [u8; 4])], lab: &[[f32; 3]], x: f64) -> [u8; 
     }
     let hi = stops.partition_point(|&(k, _)| k < x);
     if hi == 0 {
-        // Only reachable for NaN `x`.
-        return stops[0].1;
+        // Only reachable for NaN `x`: transparent, not an end colour.
+        return [0; 4];
     }
     let ((k0, c0), (k1, c1)) = (stops[hi - 1], stops[hi]);
     if x == k1 {
