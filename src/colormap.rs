@@ -267,12 +267,50 @@ impl CustomColormap {
     ///   a class, are transparent black. For a rescaled lookup prefer [`Self::color_at_rescaled`].
     /// * Linear: blended between the enclosing stops, clamped to the end colours.
     /// * Intervals: the last span with `min <= key < max`, else transparent black.
+    ///
+    /// # Integer keys beyond `2^53`
+    ///
+    /// An `f64` represents every integer only up to `|key| <= 2^53`
+    /// (9_007_199_254_740_992). Past that, neighbouring `i64` keys round to the same `f64`
+    /// (`i64::MAX as f64` is `2^63`, which is not an `i64` at all), so a cast key can select a
+    /// neighbouring class or none. This method never rounds: it looks up exactly the integer
+    /// `key` holds. Use [`Self::color_at_i64`] to look up an `i64` key without the cast.
     #[inline]
     pub fn color_at(&self, key: f64) -> [u8; 4] {
         match &self.repr {
             Repr::Discrete { dense, sparse } => discrete_lookup(dense, sparse, key),
             Repr::Linear { stops, interp } => lerp_stops(stops, interp, key),
             Repr::Intervals(spans) => interval_lookup(spans, key),
+        }
+    }
+
+    /// The colour for the integer `key`, compared exactly (no `i64 -> f64` rounding).
+    ///
+    /// Agrees with `self.color_at(key as f64)` whenever `|key| <= 2^53`, where the cast is
+    /// exact. Beyond that:
+    ///
+    /// * Discrete: exact match over the whole `i64` range, so adjacent keys such as `2^53` and
+    ///   `2^53 + 1`, or `i64::MAX - 1` and `i64::MAX`, stay distinct.
+    /// * Intervals: `min <= key < max` is decided on the exact integer, so `i64::MAX` lies in
+    ///   `[0.0, 2^63)` (the cast would round it up onto the excluded bound).
+    /// * Linear: evaluated at `key as f64` (nearest representable key); a ramp is continuous,
+    ///   so the rounding moves the result by at most the ramp's change over that step.
+    ///
+    /// ```
+    /// use cmaps::CustomColormap;
+    ///
+    /// let big = 1i64 << 53;
+    /// let classes = CustomColormap::discrete([(big, [1; 4]), (big + 1, [2; 4])])?;
+    /// assert_eq!(classes.color_at_i64(big + 1), [2; 4]);
+    /// assert_eq!(classes.color_at((big + 1) as f64), [1; 4]); // the cast rounded to 2^53
+    /// # Ok::<(), cmaps::ColormapError>(())
+    /// ```
+    #[inline]
+    pub fn color_at_i64(&self, key: i64) -> [u8; 4] {
+        match &self.repr {
+            Repr::Discrete { dense, sparse } => discrete_get(dense, sparse, key),
+            Repr::Linear { stops, interp } => lerp_stops(stops, interp, key as f64),
+            Repr::Intervals(spans) => interval_lookup_i64(spans, key),
         }
     }
 
@@ -424,18 +462,26 @@ impl CustomColormap {
     }
 }
 
+/// `2^63`: the first `f64` above every `i64` (`-I64_LIMIT` is exactly `i64::MIN`).
+const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+
+/// Exact class lookup for an integer key.
+#[inline]
+fn discrete_get(dense: &ColormapLut, sparse: &HashMap<i64, [u8; 4]>, key: i64) -> [u8; 4] {
+    match u8::try_from(key) {
+        Ok(byte) => dense.rgba(byte),
+        Err(_) => sparse.get(&key).copied().unwrap_or([0; 4]),
+    }
+}
+
 #[inline]
 fn discrete_lookup(dense: &ColormapLut, sparse: &HashMap<i64, [u8; 4]>, key: f64) -> [u8; 4] {
-    const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0; // 2^63
     // Also rejects NaN.
     if !(-I64_LIMIT..I64_LIMIT).contains(&key) || key.fract() != 0.0 {
         return [0; 4];
     }
-    let k = key as i64;
-    match u8::try_from(k) {
-        Ok(byte) => dense.rgba(byte),
-        Err(_) => sparse.get(&k).copied().unwrap_or([0; 4]),
-    }
+    // Integral and in range, so the cast is exact.
+    discrete_get(dense, sparse, key as i64)
 }
 
 #[inline]
@@ -444,6 +490,35 @@ fn interval_lookup(spans: &[(f64, f64, [u8; 4])], key: f64) -> [u8; 4] {
         .iter()
         .rev()
         .find(|&&(lo, hi, _)| key >= lo && key < hi)
+        .map_or([0; 4], |&(_, _, rgba)| rgba)
+}
+
+/// Exact ordering of the integer `k` against a non-NaN `x`, without rounding `k` to `f64`.
+#[inline]
+fn cmp_i64_f64(k: i64, x: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if x >= I64_LIMIT {
+        Ordering::Less
+    } else if x < -I64_LIMIT {
+        Ordering::Greater
+    } else {
+        // `x` is in `[-2^63, 2^63)`, so its floor converts to `i64` exactly.
+        let floor = x.floor();
+        k.cmp(&(floor as i64)).then(if x > floor {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        })
+    }
+}
+
+/// [`interval_lookup`] for an integer key, comparing against the bounds exactly.
+#[inline]
+fn interval_lookup_i64(spans: &[(f64, f64, [u8; 4])], key: i64) -> [u8; 4] {
+    spans
+        .iter()
+        .rev()
+        .find(|&&(lo, hi, _)| cmp_i64_f64(key, lo).is_ge() && cmp_i64_f64(key, hi).is_lt())
         .map_or([0; 4], |&(_, _, rgba)| rgba)
 }
 
