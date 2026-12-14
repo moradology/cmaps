@@ -1,16 +1,19 @@
-# `cmaps`
+# cmaps
 
-**211 `rio-tiler` / matplotlib colormaps as precomputed 256-entry RGBA lookup tables, plus `rio-color` formulas and OKLab blending.** Pure Rust, `#![forbid(unsafe_code)]`, builds for `wasm32-unknown-unknown`. Extracted from [cogzilla](https://github.com/moradology/cogzilla).
+Colormaps, color formulas and OKLab blending for raster rendering in Rust.
 
-Not yet published to crates.io.
+`cmaps` provides the 211 named colormaps used by `rio-tiler` and TiTiler as precomputed
+256-entry RGBA lookup tables. It also implements custom colormaps (including TiTiler's
+JSON format), `rio-color` style color formulas and 2D bivariate colormaps. It is pure Rust
+with `#![forbid(unsafe_code)]`, has no dependencies by default, and builds for
+`wasm32-unknown-unknown`.
 
-## What it does
+Extracted from [cogzilla](https://github.com/moradology/cogzilla).
 
-- **211 catalog colormaps + `Grayscale` (`ColormapName`)**: a fieldless enum (`ColormapName::Viridis`, `ColormapName::RdbuR`, …) with `ColormapName::CATALOG` covering the 211 `rio-tiler` / TiTiler names (including `_r` reversed variants) and `ColormapName::ALL` adding `Grayscale` (the exact `0..=255` identity ramp, distinct from matplotlib's `Gray`/`Grey`, which differs by 1 LSB in 24 entries). Parsing trims, ignores case and accepts the aliases `grey` and `ndvi`; `name.as_str().parse() == Ok(name)` for every variant. `lut()` lazily decodes only the requested colormap into a static 64-byte-aligned `ColormapLut` with single-entry (`rgba`, `rgb_at`), full-table (`rgba_u32`, `rgba_table`, `rgb`), slice (`apply_u8_to_rgba`, `apply_u8_to_rgb`), and lazy `NodataPalette` accessors.
-- **Custom colormaps (`CustomColormap`)**: discrete, linear (sRGB or OKLab) and interval maps, built from code (`discrete`, `linear`, `intervals`, `from_rgba_palette`) or, with the `json` feature, from TiTiler-style JSON (`from_json` with `JsonKind::Discrete` / `JsonKind::Linear`). Duplicate keys consistently follow last-wins across all constructors. Look up raw values (`color_at`, `apply_f32`) or rescaled `0..=255` values (`color_at_rescaled`, `apply_f32_rescaled`) via `Rescale`.
-- **Color formulas (`ColorFormula`)**: parses via `FromStr` or `ColorFormula::parse` (or builds programmatically via `gamma`, `sigmoidal`, `saturation`, `then`) `rio-color` operations (`Gamma`, `Sigmoidal`, `Saturation`), fused into three 256-byte LUTs and matching rio-tiler byte for byte. Works on single pixels or typed `[[u8; 3]]` / `[[u8; 4]]` slices.
-- **OKLab (`oklab`)**: `srgb_to_oklab`, `oklab_to_srgb`, `lerp_oklab_rgba`, and `LightnessPlan` (with `lms_offsets()` for SIMD relighting kernels) for relighting a colour at fixed chroma.
-- **Typed errors**: `ColormapError` and `ColorFormulaError` carry a `#[non_exhaustive]` kind (`UnknownName`, `Empty`, `TooLarge`, …) plus a message.
+```toml
+[dependencies]
+cmaps = { git = "https://github.com/moradology/cmaps" }
+```
 
 ## Example
 
@@ -40,36 +43,76 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Trade-offs & provenance
+`cargo run --example quickstart` runs a similar program.
 
-- **Binary size:** the embedded table (`colormaps_all.bin`) adds ~216 KiB of static data to your binary in exchange for zero runtime decompression (no `flate2` dependency). It sits behind the default-on `catalog` feature; build with `default-features = false` to drop it.
-- **`serde_json` dependency:** only with the opt-in `json` feature (`features = ["json"]`), which provides `CustomColormap::from_json` / `from_json_value` (capped at 1 MiB and 4096 entries). Without it the crate has no dependencies.
-- **MSRV:** Rust 1.88. CI covers x86_64 and aarch64 Linux plus `wasm32-unknown-unknown` with `--all-features` and `--no-default-features`.
-- **License review pending:** the code is MIT, but the palette values derive from upstream projects (`matplotlib`, `cmocean`, ColorBrewer, `rio-tiler`). Before publication, review the share-alike terms for `schwarzwald` and `cfastie`, check the bivariate sources and reconcile the package metadata. See [PROVENANCE.md](PROVENANCE.md). Disabling `catalog` drops the 211 tables from the build. The source archive still ships them, and bivariate presets remain available.
+## What's included
 
-## License
+- **Named colormaps (`ColormapName`, `catalog` feature).** The 211 `rio-tiler`/TiTiler
+  names, including `_r` reversed variants, plus `Grayscale` (an exact `0..=255` identity
+  ramp). Parsing trims whitespace, ignores case and accepts the aliases `grey` and `ndvi`.
+  `lut()` decodes only the requested map, once, into a static 64-byte-aligned
+  `ColormapLut`. The LUT has per-entry (`rgba`, `rgb_at`), whole-table (`rgba_table`,
+  `rgba_u32`, `rgb`) and slice (`apply_u8_to_rgba`, `apply_u8_to_rgb`) accessors, plus a
+  lazily built `NodataPalette`.
+- **Custom colormaps (`CustomColormap`).** Discrete, linear (sRGB or OKLab) and interval
+  maps, built in code or, with the `json` feature, from TiTiler JSON (`from_json`). Look
+  up raw values (`color_at`, `apply_f32`) or values rescaled into `0..=255` with `Rescale`.
+- **Color formulas (`ColorFormula`).** Parses `rio-color` operations (`Gamma`,
+  `Sigmoidal`, `Saturation`) and compiles them into per-channel LUTs. Output matches
+  rio-tiler byte for byte. Applies to single pixels or `[[u8; 3]]` / `[[u8; 4]]` slices.
+- **Bivariate colormaps (`Colormap2dName`, `Lut2d`).** 256 × 256 tables built from four
+  corner colors in OKLab, with four presets.
+- **OKLab (`oklab`).** sRGB ↔ OKLab conversion, `lerp_oklab_rgba`, and `LightnessPlan`
+  for relighting a color at fixed chroma.
+- **Typed errors.** `ColormapError` and `ColorFormulaError` carry a `#[non_exhaustive]`
+  kind and a message.
 
-Rust code is [MIT](LICENSE). See [NOTICE](NOTICE) and [PROVENANCE.md](PROVENANCE.md) for data and test-vector credits, [LICENSES/](LICENSES/) for upstream texts and [#8](https://github.com/moradology/cmaps/issues/8) for the pending package license review. `scripts/gen_colormaps.py --verify` reproduces the palette table from the pinned `rio-tiler` release.
+## Features and targets
 
-## Fuzzing
+| Feature | Default | Effect |
+|---------|---------|--------|
+| `catalog` | yes | Embeds the 211 named colormaps (~216 KiB of static data, no runtime decompression). |
+| `json` | no | Adds `CustomColormap::from_json` / `from_json_value` via `serde_json`. Inputs are capped at 1 MiB and 4096 entries. |
 
-`fuzz/` holds [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) targets (not published with the crate):
+- With `default-features = false` the crate has no dependencies and embeds no palette
+  table. Custom colormaps, formulas, bivariate presets, OKLab and `Grayscale` remain
+  available.
+- The crate requires `std`. It is not `no_std`.
+- CI builds `wasm32-unknown-unknown` with all features and with no default features, and
+  tests on x86_64 and aarch64 Linux.
+- MSRV: Rust 1.88.
 
-- `custom_map` — JSON and structured `CustomColormap` inputs; checks no panics, size caps, representation invariants, string/pre-decoded JSON agreement, weights in `[0, 1]`, monotone ramps, and agreement with f64 / brute-force references.
-- `formula_buffer` — `ColorFormula::apply_rgb` / `apply_rgba` equal per-pixel `apply` for any buffer length, alpha mode, and formula, and the single-pass form agrees with `apply`.
+## License and provenance
 
-```sh
-cargo +nightly fuzz run custom_map
+The Rust code is [MIT](LICENSE).
+
+The named-colormap data is not original to this crate. It comes from Matplotlib,
+ColorBrewer, cmocean, rio-tiler and others, each under its own license. Two tables,
+`cfastie` and `schwarzwald`, are licensed CC BY-SA 3.0, and that share-alike license
+covers those two tables only. The package's SPDX expression lists every license
+present:
+
+```text
+MIT AND BSD-3-Clause AND Apache-2.0 AND PSF-2.0 AND CC-BY-SA-3.0 AND LicenseRef-Yorick
 ```
 
-## Release verification
+The `catalog` feature (on by default) embeds this third-party data in your binary. If
+you distribute such a binary, keep the attributions in [NOTICE](NOTICE) and the texts
+in [LICENSES/](LICENSES/). Disabling `catalog` excludes all embedded third-party palette
+data from the build. The four bivariate presets are built from corner colors only and
+are credited in `NOTICE`. [PROVENANCE.md](PROVENANCE.md) covers every palette's source
+and license and how the embedded table is verified against upstream.
 
-Run the [oracle workflow](https://github.com/moradology/cmaps/actions/workflows/oracle.yml)
-manually on the candidate revision before tagging. Require a successful
-**Verify release candidate** job on that same commit and its `v*` tag before
-publishing. The job requires the independent comparison to pass and runs
-`cargo publish --dry-run`. It does not publish.
+## Development
 
-Keep reference versions pinned and inputs reproducible. When updating a
-reference, review fixture differences and document any tolerance or intentional
-deviation alongside the comparison.
+```sh
+cargo test --all-targets --all-features
+uv run scripts/gen_colormaps.py --verify       # embedded table vs. pinned rio-tiler
+uv run --python 3.12 scripts/check_palette_sources.py   # tables vs. Matplotlib/cmocean/upstream files
+cargo +nightly fuzz run custom_map               # also: formula_buffer
+```
+
+The [oracle workflow](https://github.com/moradology/cmaps/actions/workflows/oracle.yml) replays recorded rio-tiler 9.4.14 and
+color-operations 0.4.0 outputs against the crate. Before a release, run it manually on
+the candidate commit. Its **Verify release candidate** job must pass on that commit and
+its `v*` tag. The job runs `cargo publish --dry-run` and does not publish.

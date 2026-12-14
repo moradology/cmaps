@@ -6,7 +6,7 @@
 """Check the embedded tables against pinned sources. Run with uv from the repo.
 
 The three custom tables come from the last rio-tiler commit before its switch
-to NumPy binaries. See PROVENANCE.md for credits and unresolved rights.
+to NumPy binaries. See PROVENANCE.md for credits and license terms.
 """
 
 import io

@@ -3,7 +3,7 @@ name = "cmaps"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-license = "MIT AND BSD-3-Clause AND Apache-2.0"
+license = "MIT AND BSD-3-Clause AND Apache-2.0 AND PSF-2.0 AND CC-BY-SA-3.0 AND LicenseRef-Yorick"
 repository = "https://github.com/moradology/cmaps"
 description = "211 built-in colormaps, zero-allocation 256-entry LUTs, and rio-color style color formulas"
 readme = "README.md"
@@ -24,7 +24,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
 
 [features]
 default = ["catalog"]
-## The 211 built-in colormaps (~216 KB of embedded palette data).
+## The 211 built-in colormaps (~216 KB of embedded third-party palette data,
+## including two CC-BY-SA-3.0 tables; see PROVENANCE.md).
 catalog = []
 ## TiTiler custom JSON colormap parsing.
 json = ["dep:serde", "dep:serde_json"]

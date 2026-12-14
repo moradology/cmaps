@@ -62,15 +62,19 @@ impl Lut2d {
 }
 
 /// Built-in 2D colormaps.
+///
+/// Each preset is defined only by its four [`corners`](Self::corners); see `PROVENANCE.md` for
+/// their sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Colormap2dName {
-    /// Joshua Stevens' classic grey × red × cyan bivariate scheme.
+    /// Grey × red × cyan, from the corner colors of a scheme in Joshua Stevens'
+    /// "Bivariate Choropleth Maps: A How-to Guide".
     JoshuaStevens,
-    /// Grey × magenta × teal (Stevens' pink-green / teal-magenta scheme).
+    /// Grey × magenta × teal, from the corner colors of Stevens' pink/cyan scheme in the same guide.
     TealMagenta,
-    /// Grey × orange (gold) × blue.
+    /// Grey × orange (gold) × blue. Original to this crate.
     BlueOrange,
-    /// Grey × purple × green.
+    /// Grey × purple × green. Original to this crate.
     PurpleGreen,
 }
 

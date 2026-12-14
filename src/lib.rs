@@ -38,7 +38,9 @@
 //! * `json` — TiTiler JSON colormap parsing via `serde_json` (`CustomColormap::from_json`,
 //!   `CustomColormap::from_json_value`, `JsonKind`).
 //!
-//! See `PROVENANCE.md` for the licenses of the embedded palette data.
+//! The crate's code is MIT-licensed. The `catalog` palette data is third-party (Matplotlib,
+//! ColorBrewer, cmocean, rio-tiler and others), including two CC-BY-SA-3.0 tables (`cfastie`,
+//! `schwarzwald`); see `PROVENANCE.md` and `NOTICE`. Builds without `catalog` embed none of it.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations, unreachable_pub)]
