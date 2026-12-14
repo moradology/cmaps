@@ -269,6 +269,12 @@ impl LightnessPlan {
 /// Interpolate two straight-alpha RGBA colours in OKLab (alpha linearly) at `t ∈ [0, 1]`.
 #[inline]
 pub fn lerp_oklab_rgba(c0: [u8; 4], c1: [u8; 4], t: f32) -> [u8; 4] {
+    if t <= 0.0 {
+        return c0;
+    }
+    if t >= 1.0 {
+        return c1;
+    }
     let p = srgb_to_oklab([c0[0], c0[1], c0[2]]);
     let q = srgb_to_oklab([c1[0], c1[1], c1[2]]);
     let [r, g, b] = oklab_to_srgb(std::array::from_fn(|k| p[k] + t * (q[k] - p[k])));
@@ -343,6 +349,21 @@ mod tests {
             max_rel = max_rel.max(rel);
         }
         assert!(max_rel < 1e-6, "fast_cbrt max rel err {max_rel:e} >= 1e-6");
+    }
+
+    #[test]
+    fn lerp_oklab_rgba_short_circuits_exact_endpoints() {
+        let pairs = [
+            ([0, 0, 0, 255], [255, 255, 255, 255]),
+            ([12, 34, 56, 128], [210, 99, 17, 255]),
+            ([255, 0, 128, 0], [1, 254, 127, 200]),
+        ];
+        for (c0, c1) in pairs {
+            assert_eq!(lerp_oklab_rgba(c0, c1, 0.0), c0);
+            assert_eq!(lerp_oklab_rgba(c0, c1, -0.5), c0);
+            assert_eq!(lerp_oklab_rgba(c0, c1, 1.0), c1);
+            assert_eq!(lerp_oklab_rgba(c0, c1, 1.5), c1);
+        }
     }
 
     #[test]
