@@ -120,7 +120,7 @@ fn check_invariants(cmap: &CustomColormap) {
         ColormapView::Discrete { sparse, .. } => {
             assert!(sparse.len() <= CustomColormap::MAX_ENTRIES);
             assert!(
-                sparse.keys().all(|k| !(0..=255).contains(k)),
+                sparse.iter().all(|(k, _)| !(0..=255).contains(&k)),
                 "byte keys are dense"
             );
             assert_eq!(cmap.as_byte_lut().is_some(), sparse.is_empty());

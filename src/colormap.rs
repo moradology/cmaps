@@ -72,7 +72,7 @@ pub enum ColormapView<'a> {
         /// Colours for keys `0..=255`; unset keys are transparent black.
         dense: &'a ColormapLut,
         /// Colours for integer keys outside `0..=255` (never keys inside that range).
-        sparse: &'a HashMap<i64, [u8; 4]>,
+        sparse: DiscreteSparse<'a>,
     },
     /// Continuous ramp.
     Linear {
@@ -83,6 +83,40 @@ pub enum ColormapView<'a> {
     },
     /// Half-open `[min, max)` spans in input order; when several match, the last one wins.
     Intervals(&'a [(f64, f64, [u8; 4])]),
+}
+
+/// Read-only view of a discrete map's colours for integer keys outside `0..=255`.
+///
+/// Opaque so the backing storage can change without breaking callers. Never contains keys in
+/// `0..=255`; those live in the dense [`ColormapLut`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DiscreteSparse<'a> {
+    map: &'a HashMap<i64, [u8; 4]>,
+}
+
+impl<'a> DiscreteSparse<'a> {
+    /// The colour for `key`, if it is a class key outside `0..=255`.
+    #[must_use]
+    pub fn get(&self, key: i64) -> Option<[u8; 4]> {
+        self.map.get(&key).copied()
+    }
+
+    /// Number of sparse entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// Whether there are no sparse entries (the map is fully described by the dense table).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// `(key, rgba)` entries in unspecified order.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (i64, [u8; 4])> + 'a {
+        self.map.iter().map(|(&k, &c)| (k, c))
+    }
 }
 
 /// Collect at most `CustomColormap::MAX_ENTRIES` items, failing fast past the cap and on
@@ -364,7 +398,10 @@ impl CustomColormap {
     #[inline]
     pub fn view(&self) -> ColormapView<'_> {
         match &self.repr {
-            Repr::Discrete { dense, sparse } => ColormapView::Discrete { dense, sparse },
+            Repr::Discrete { dense, sparse } => ColormapView::Discrete {
+                dense,
+                sparse: DiscreteSparse { map: sparse },
+            },
             Repr::Linear { stops, interp } => ColormapView::Linear {
                 stops,
                 space: match interp {

@@ -35,7 +35,11 @@ fn discrete_routes_byte_keys_to_the_dense_table_and_others_to_sparse() {
     };
     assert_eq!(dense.rgba(5), [10, 11, 12, 255]);
     assert_eq!(sparse.len(), 2);
-    assert!(sparse.keys().all(|k| !(0..=255).contains(k)));
+    assert!(!sparse.is_empty() && sparse.iter().len() == 2);
+    assert!(sparse.iter().all(|(k, _)| !(0..=255).contains(&k)));
+    assert_eq!(sparse.get(-5), Some([4, 5, 6, 255]));
+    assert_eq!(sparse.get(256), Some([7, 8, 9, 255]));
+    assert_eq!((sparse.get(5), sparse.get(7)), (None, None));
     assert!(cmap.as_byte_lut().is_none(), "sparse keys present");
 
     let bytes = CustomColormap::discrete([(0, BLACK), (255, WHITE)]).unwrap();
@@ -63,7 +67,7 @@ fn from_rgba_palette_is_unbounded_and_keyed_by_position() {
     let ColormapView::Discrete { sparse, .. } = cmap.view() else {
         panic!("discrete view")
     };
-    assert!(sparse.keys().all(|k| (256..300).contains(k)) && sparse.len() == 44);
+    assert!(sparse.iter().all(|(k, _)| (256..300).contains(&k)) && sparse.len() == 44);
 
     let big = vec![[9; 4]; 65536];
     assert_eq!(
