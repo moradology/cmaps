@@ -2,6 +2,74 @@
 
 use crate::error::{ColorFormulaError, ColorFormulaErrorKind};
 
+/// A set of the `R`, `G`, `B` channels a [`ColorFormula`] operation applies to.
+///
+/// Combine with `|`; converts to and from `[bool; 3]` (`[R, G, B]`), so existing array
+/// arguments keep working wherever `impl Into<Channels>` is accepted.
+///
+/// ```
+/// use cmaps::{Channels, ColorFormula};
+///
+/// let warm = Channels::R | Channels::B;
+/// assert_eq!(<[bool; 3]>::from(warm), [true, false, true]);
+/// assert_eq!(Channels::from([true, true, true]), Channels::RGB);
+///
+/// let a = ColorFormula::gamma(Channels::RGB, 1.5)?;
+/// let b = ColorFormula::gamma([true; 3], 1.5)?; // arrays still work
+/// assert_eq!(a, b);
+/// # Ok::<(), cmaps::ColorFormulaError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Channels([bool; 3]);
+
+impl Channels {
+    /// No channels.
+    pub const NONE: Self = Self([false; 3]);
+    /// The red channel.
+    pub const R: Self = Self([true, false, false]);
+    /// The green channel.
+    pub const G: Self = Self([false, true, false]);
+    /// The blue channel.
+    pub const B: Self = Self([false, false, true]);
+    /// All three channels.
+    pub const RGB: Self = Self([true; 3]);
+
+    /// Whether no channel is selected.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        !(self.0[0] || self.0[1] || self.0[2])
+    }
+}
+
+impl std::ops::BitOr for Channels {
+    type Output = Self;
+    #[inline]
+    fn bitor(self, rhs: Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] | rhs.0[i]))
+    }
+}
+
+impl std::ops::BitOrAssign for Channels {
+    #[inline]
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = *self | rhs;
+    }
+}
+
+impl From<Channels> for [bool; 3] {
+    #[inline]
+    fn from(c: Channels) -> Self {
+        c.0
+    }
+}
+
+impl From<[bool; 3]> for Channels {
+    #[inline]
+    fn from(flags: [bool; 3]) -> Self {
+        Self(flags)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)] // Inline 3x256 LUT avoids pointer chasing per pixel
 enum ColorStage {
@@ -176,7 +244,8 @@ impl ColorFormula {
     /// Build a single `Gamma` operation on the selected `[R, G, B]` channels.
     ///
     /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `value` is not finite or `<= 0.0`.
-    pub fn gamma(channels: [bool; 3], value: f64) -> Result<Self, ColorFormulaError> {
+    pub fn gamma(channels: impl Into<Channels>, value: f64) -> Result<Self, ColorFormulaError> {
+        let channels = <[bool; 3]>::from(channels.into());
         if !value.is_finite() || value <= 0.0 {
             return Err(bad_argument("gamma value must be a finite number > 0"));
         }
@@ -197,10 +266,11 @@ impl ColorFormula {
     /// or if `bias` is outside `[0.0, 1.0]`. Near-zero contrast (`contrast.abs() < 1e-12`) or
     /// all-`false` channels yields the identity formula.
     pub fn sigmoidal(
-        channels: [bool; 3],
+        channels: impl Into<Channels>,
         contrast: f64,
         bias: f64,
     ) -> Result<Self, ColorFormulaError> {
+        let channels = <[bool; 3]>::from(channels.into());
         if !contrast.is_finite() || !bias.is_finite() {
             return Err(bad_argument("sigmoidal contrast and bias must be finite"));
         }
