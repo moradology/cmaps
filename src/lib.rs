@@ -59,7 +59,7 @@ pub mod oklab;
 mod srgb;
 
 pub use bivariate::{Colormap2d, Colormap2dName, Lut2d};
-pub use color_formula::{ColorFormula, SinglePass, Transparent};
+pub use color_formula::{Channels, ColorFormula, SinglePass, Transparent};
 #[cfg(feature = "json")]
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
 pub use colormap::JsonKind;

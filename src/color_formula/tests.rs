@@ -198,3 +198,34 @@ fn negative_sigmoidal_extreme_contrast_matches_color_operations_endpoints() {
         );
     }
 }
+
+#[test]
+fn channels_compose_and_convert() {
+    assert_eq!(
+        Channels::R | Channels::B,
+        Channels::from([true, false, true])
+    );
+    assert_eq!(Channels::R | Channels::G | Channels::B, Channels::RGB);
+    assert_eq!(<[bool; 3]>::from(Channels::G), [false, true, false]);
+    assert!(Channels::NONE.is_empty() && !Channels::B.is_empty());
+    let mut c = Channels::R;
+    c |= Channels::G;
+    assert_eq!(c, Channels::R | Channels::G);
+}
+
+#[test]
+fn channels_and_arrays_are_interchangeable_in_builders() {
+    assert_eq!(
+        ColorFormula::gamma(Channels::RGB, 1.5).unwrap(),
+        ColorFormula::gamma([true; 3], 1.5).unwrap()
+    );
+    assert_eq!(
+        ColorFormula::sigmoidal(Channels::R | Channels::B, 5.0, 0.5).unwrap(),
+        ColorFormula::sigmoidal([true, false, true], 5.0, 0.5).unwrap()
+    );
+    assert!(
+        ColorFormula::gamma(Channels::NONE, 1.5)
+            .unwrap()
+            .is_identity()
+    );
+}

@@ -51,6 +51,32 @@ fn discrete_routes_byte_keys_to_the_dense_table_and_others_to_sparse() {
 }
 
 #[test]
+fn color_at_i64_is_exact_at_extremes_and_past_2_pow_53() {
+    let p53 = 1i64 << 53;
+    let cmap = CustomColormap::discrete([
+        (i64::MIN, [1; 4]),
+        (p53, [2; 4]),
+        (p53 + 1, [3; 4]),
+        (i64::MAX, [4; 4]),
+    ])
+    .unwrap();
+    assert_eq!(cmap.color_at_i64(i64::MIN), [1; 4]);
+    assert_eq!(cmap.color_at_i64(p53), [2; 4]);
+    assert_eq!(cmap.color_at_i64(p53 + 1), [3; 4]);
+    assert_eq!(cmap.color_at_i64(i64::MAX), [4; 4]);
+    assert_eq!(cmap.color_at_i64(i64::MAX - 1), [0; 4]);
+    // The f64 cast cannot tell 2^53 + 1 from 2^53.
+    assert_eq!(cmap.color_at((p53 + 1) as f64), [2; 4]);
+    // Linear and interval variants delegate.
+    let ramp = gray_ramp(0.0, 255.0);
+    assert_eq!(ramp.color_at_i64(i64::MAX), WHITE);
+    assert_eq!(ramp.color_at_i64(i64::MIN), BLACK);
+    let spans = CustomColormap::intervals([(0.0, 9_223_372_036_854_775_808.0, WHITE)]).unwrap();
+    assert_eq!(spans.color_at_i64(i64::MAX), WHITE);
+    assert_eq!(spans.color_at_i64(i64::MIN), [0; 4]);
+}
+
+#[test]
 fn extreme_i64_keys_are_exact() {
     let cmap = CustomColormap::discrete([(i64::MIN, [1; 4]), (i64::MAX, [2; 4])]).unwrap();
     assert_eq!(cmap.color_at(i64::MIN as f64), [1; 4]);
