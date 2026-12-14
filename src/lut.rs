@@ -105,10 +105,10 @@ impl ColormapLut {
     /// identical to every `*_r` built-in table, which may be generated or sampled separately.
     ///
     /// ```
-    /// use cmaps::ColormapName;
-    /// let lut = ColormapName::Viridis.lut();
+    /// use cmaps::ColormapLut;
+    /// let lut = ColormapLut::from_rgb(&std::array::from_fn(|i| [i as u8; 3]));
     /// assert_eq!(lut.reversed().rgba(0), lut.rgba(255));
-    /// assert_eq!(lut.reversed().reversed(), *lut);
+    /// assert_eq!(lut.reversed().reversed(), lut);
     /// ```
     pub fn reversed(&self) -> Self {
         let mut t = self.rgba_u32;
@@ -122,12 +122,12 @@ impl ColormapLut {
     /// and alpha is never changed.
     ///
     /// ```
-    /// use cmaps::{ColorFormula, ColormapName};
+    /// use cmaps::{ColorFormula, ColormapLut, Transparent};
     /// let f: ColorFormula = "Gamma RGB 1.5".parse().unwrap();
-    /// let lut = ColormapName::Viridis.lut();
+    /// let lut = ColormapLut::from_rgb(&[[128, 64, 32]; 256]);
     /// let graded = lut.graded(&f);
     /// let mut px = [lut.rgba(100)];
-    /// f.apply_rgba(&mut px, cmaps::Transparent::Skip);
+    /// f.apply_rgba(&mut px, Transparent::Skip);
     /// assert_eq!(graded.rgba(100), px[0]);
     /// ```
     pub fn graded(&self, formula: &ColorFormula) -> Self {
