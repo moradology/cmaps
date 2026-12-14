@@ -84,3 +84,24 @@ fn luts_are_static_and_named_correctly() {
     assert_eq!(fwd.rgba(0), [68, 1, 84, 255]);
     assert_eq!(fwd.rgba(255), [253, 231, 36, 255]);
 }
+
+#[test]
+fn lookup_buffer_fits_every_spelling_and_rejects_oversized_inputs() {
+    let names = ColormapName::ALL.iter().map(|&n| (n.as_str(), n));
+    for (s, expected) in names.chain(ALIASES.iter().copied()) {
+        assert!(s.len() <= MAX_NAME_LEN, "{s}");
+        assert_eq!(
+            ColormapName::lookup(&s.to_ascii_uppercase()),
+            Some(expected)
+        );
+    }
+    for input in [
+        "twilight_shifted_rx".to_owned(),
+        "X".repeat(2 * 1024 * 1024),
+    ] {
+        assert_eq!(ColormapName::lookup(&input), None);
+        let err = ColormapName::parse(&input).unwrap_err();
+        assert_eq!(err.kind(), ColormapErrorKind::UnknownName);
+        assert!(err.to_string().len() < 256);
+    }
+}

@@ -214,8 +214,8 @@ fn intervals_compare_integer_keys_exactly() {
         (Bound::Halves(-5), int(0), "fractional lo"),
         (int(0), int(10), "small"),
         (int(10), Bound::Halves(21), "fractional hi"), // [10, 10.5)
-        (int(20), int(20), "empty"),
-        (int(30), int(25), "reversed"),
+        (int(21), int(25), "after gap"),
+        (int(25), int(30), "touching"),
         (int(p53), int(p53 + 2), "above 2^53"), // [2^53, 2^53 + 2)
         (int(p53 + 2), int(two63), "high"),     // [2^53 + 2, 2^63)
         (int(two63), Bound::PosInf, "above i64"),
@@ -254,7 +254,7 @@ fn intervals_compare_integer_keys_exactly() {
     assert_eq!(cmap.color_at_i64(6), color(11));
     assert_eq!(cmap.color_at_i64(10), color(5));
     assert_eq!(cmap.color_at_i64(11), NONE, "11 >= 10.5");
-    assert_eq!(cmap.color_at_i64(20), NONE, "empty span");
+    assert_eq!(cmap.color_at_i64(20), NONE, "gap");
     assert_eq!(cmap.color_at_i64(P53 + 1), color(8));
     assert_eq!(cmap.color_at_i64(P53 + 2), color(9));
     // Exact comparison: i64::MAX < 2^63, though `i64::MAX as f64 == 2^63`.
@@ -275,8 +275,6 @@ fn intervals_with_infinite_and_out_of_range_bounds() {
     let beyond = CustomColormap::intervals([
         (1e19, f64::INFINITY, [4; 4]),
         (f64::NEG_INFINITY, -1e19, [5; 4]),
-        (f64::INFINITY, f64::INFINITY, [6; 4]),
-        (f64::NEG_INFINITY, f64::NEG_INFINITY, [7; 4]),
     ])
     .unwrap();
     for k in probes([]) {

@@ -63,7 +63,9 @@ pub use color_formula::{Channels, ColorFormula, SinglePass, Transparent};
 #[cfg(feature = "json")]
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
 pub use colormap::JsonKind;
-pub use colormap::{ColormapSpace, ColormapView, CustomColormap, DiscreteSparse, Rescale};
+pub use colormap::{
+    ColormapSpace, ColormapView, CustomColormap, DiscreteSparse, DiscreteSparseIter, Rescale,
+};
 pub use error::{ColorFormulaError, ColorFormulaErrorKind, ColormapError, ColormapErrorKind};
 pub use lut::{ColormapLut, NodataPalette};
 #[cfg(feature = "catalog")]

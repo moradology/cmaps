@@ -13,6 +13,7 @@
 //!   float32 arithmetic would overflow to NaN.
 //! * Discrete keys are `i64`; keys that are fractional, NaN, infinite or beyond `i64` have no
 //!   class and decode to transparent black, which is what numpy's `data == k` does too.
+//! * Empty and reversed intervals are rejected here. rio-tiler lets them match nothing.
 #![cfg(feature = "catalog")]
 
 use cmaps::{ColormapName, ColormapSpace, CustomColormap, Rescale};
@@ -90,6 +91,13 @@ fn interval_maps_match_apply_cmap() {
             let hi = f.next().unwrap().parse::<f64>().unwrap();
             (lo, hi, rgba(f.next().unwrap()))
         });
+        if spans.clone().any(|(lo, hi, _)| lo >= hi) {
+            assert_eq!(
+                CustomColormap::intervals(spans).unwrap_err().kind(),
+                cmaps::ColormapErrorKind::InvalidEntry
+            );
+            continue;
+        }
         let cmap = CustomColormap::intervals(spans).unwrap();
         for (p, want) in floats(case[1]).into_iter().zip(rgba_list(case[2])) {
             assert_eq!(cmap.color_at(p), want, "intervals {} value {p:e}", case[0]);

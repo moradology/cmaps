@@ -10,7 +10,7 @@ use crate::error::{ColormapError, ColormapErrorKind};
 use crate::oklab::{oklab_to_srgb, srgb_to_oklab};
 
 /// A baked `256 × 256` RGBA8 bivariate lookup table, indexed `[y * 256 + x]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Lut2d {
     rgba: Box<[[u8; 4]]>,
 }
@@ -65,7 +65,7 @@ impl Lut2d {
 ///
 /// Each preset is defined only by its four [`corners`](Self::corners); see `PROVENANCE.md` for
 /// their sources.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Colormap2dName {
     /// Grey × red × cyan, from the corner colors of a scheme in Joshua Stevens'
     /// "Bivariate Choropleth Maps: A How-to Guide".
@@ -88,7 +88,7 @@ impl Colormap2dName {
     ];
 
     /// Canonical query spelling.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::JoshuaStevens => "joshua_stevens",
             Self::TealMagenta => "teal_magenta",
@@ -131,6 +131,12 @@ impl Colormap2dName {
     pub fn lut(self) -> &'static Lut2d {
         static LUTS: [OnceLock<Lut2d>; 4] = [const { OnceLock::new() }; 4];
         LUTS[self as usize].get_or_init(|| Lut2d::from_corners(self.corners()))
+    }
+}
+
+impl AsRef<str> for Colormap2dName {
+    fn as_ref(&self) -> &str {
+        self.as_str()
     }
 }
 

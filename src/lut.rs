@@ -55,6 +55,12 @@ impl PartialEq for ColormapLut {
 
 impl Eq for ColormapLut {}
 
+impl std::hash::Hash for ColormapLut {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.rgba_u32.hash(state);
+    }
+}
+
 impl std::fmt::Debug for ColormapLut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ColormapLut")
@@ -292,7 +298,7 @@ impl ColormapLut {
 ///     assert!(pal.plte()[3 * i].abs_diff(v) <= 1, "exact but for the merged entry");
 /// }
 /// ```
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct NodataPalette {
     plte: [u8; 768],
     merged: u8,

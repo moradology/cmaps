@@ -136,7 +136,7 @@ fn check_invariants(cmap: &CustomColormap) {
         }
         ColormapView::Intervals(spans) => {
             assert!(!spans.is_empty() && spans.len() <= CustomColormap::MAX_ENTRIES);
-            assert!(spans.iter().all(|(lo, hi, _)| !lo.is_nan() && !hi.is_nan()));
+            assert!(spans.iter().all(|(lo, hi, _)| lo < hi));
             assert!(cmap.as_byte_lut().is_none());
         }
         _ => unreachable!("no other kinds yet"),
@@ -285,7 +285,7 @@ fn fuzz_intervals(intervals: &[(Key, Key, [u8; 4])], probes: &[Key]) {
         assert!(
             spans.is_empty()
                 || spans.len() > CustomColormap::MAX_ENTRIES
-                || spans.iter().any(|(lo, hi, _)| lo.is_nan() || hi.is_nan())
+                || spans.iter().any(|(lo, hi, _)| !(lo < hi))
         );
         return;
     };

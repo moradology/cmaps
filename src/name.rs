@@ -278,6 +278,8 @@ catalog! {
     YlorrdR => "ylorrd_r",
 }
 
+const MAX_NAME_LEN: usize = "twilight_shifted_r".len();
+
 /// Spellings that are not catalog names but alias a catalog colormap.
 const ALIASES: &[(&str, ColormapName)] =
     &[("grey", ColormapName::Gray), ("ndvi", ColormapName::Rdylgn)];
@@ -332,7 +334,11 @@ impl ColormapName {
 
     /// Case-insensitive lookup of an already-trimmed name or alias.
     fn lookup(name: &str) -> Option<Self> {
-        let lower = name.to_ascii_lowercase();
+        let mut buf = [0; MAX_NAME_LEN];
+        let bytes = buf.get_mut(..name.len())?;
+        bytes.copy_from_slice(name.as_bytes());
+        bytes.make_ascii_lowercase();
+        let lower = std::str::from_utf8(bytes).ok()?;
         if lower == "grayscale" {
             return Some(Self::Grayscale);
         }
@@ -340,7 +346,7 @@ impl ColormapName {
             return Some(alias);
         }
         CATALOG_NAMES
-            .binary_search(&lower.as_str())
+            .binary_search(&lower)
             .ok()
             .map(|i| Self::CATALOG[i])
     }
