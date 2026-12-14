@@ -6,8 +6,10 @@ use std::sync::OnceLock;
 /// Number of catalog colormaps (every [`crate::ColormapName`] but `Grayscale`).
 const CATALOG_LEN: usize = 211;
 
-// 211 x 256 RGBA8 colormaps derived from `rio-tiler` 9.4.14 (BSD-3-Clause; upstream sources
-// include Matplotlib, cmocean, ColorBrewer, and rio-tiler custom colormaps). See `PROVENANCE.md`.
+// 211 x 256 RGBA8 colormaps derived from `rio-tiler` 9.4.14 (BSD-3-Clause). Upstream sources
+// keep their own terms: Matplotlib (PSF-2.0, plus Apache-2.0 / BSD-3-Clause / MIT / Yorick for
+// bundled palettes), cmocean (MIT), ColorBrewer (Apache-2.0), and the `cfastie` / `schwarzwald`
+// tables (CC-BY-SA-3.0). See `PROVENANCE.md` and `NOTICE`.
 /// Planar, byte-delta encoded 211×256×4 RGBA colormap table (216,064 B), in catalog name order.
 /// Plane order per colormap is R, G, B, A; each plane stores wrapping deltas between
 /// consecutive entries.
