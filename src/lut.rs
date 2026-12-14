@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use crate::{ColorFormula, Transparent};
+use crate::{ColorFormula, Rescale, Transparent};
 
 /// L1-resident 256-entry colormap LUT, held as packed RGBA8 and as opaque RGB8.
 ///
@@ -75,6 +75,21 @@ impl ColormapLut {
             rgba: OnceLock::new(),
             nodata: OnceLock::new(),
         }
+    }
+
+    /// Build a LUT by calling `f` for each index `0..=255` in ascending order.
+    ///
+    /// ```
+    /// use cmaps::ColormapLut;
+    /// let lut = ColormapLut::from_fn(|i| [i, 255 - i, 0, 255]);
+    /// assert_eq!(lut.rgba(10), [10, 245, 0, 255]);
+    /// ```
+    pub fn from_fn(mut f: impl FnMut(u8) -> [u8; 4]) -> Self {
+        let mut table = [[0u8; 4]; 256];
+        for (i, e) in (0..=255u8).zip(table.iter_mut()) {
+            *e = f(i);
+        }
+        Self::from_rgba(&table)
     }
 
     /// Build an opaque LUT (alpha 255 everywhere) from 256 RGB entries.
@@ -188,6 +203,47 @@ impl ColormapLut {
         }
     }
 
+    /// Rescale each `f32` in `src` and map it to its RGBA8 colour in `dst`.
+    ///
+    /// Non-finite values (`NaN`, `+Inf`, `-Inf`) are written as `nodata_rgba`; finite values
+    /// map to `self.rgba(rescale.to_index(v))`. Performs no heap allocation.
+    ///
+    /// ```
+    /// use cmaps::{ColormapLut, Rescale};
+    /// let lut = ColormapLut::from_fn(|i| [i, i, i, 255]);
+    /// let rescale = Rescale::new(0.0, 255.0);
+    /// let mut dst = [[0u8; 4]; 3];
+    /// lut.apply_f32(&[f32::NAN, 10.0, f32::INFINITY], rescale, [0; 4], &mut dst);
+    /// assert_eq!(dst, [[0; 4], [10, 10, 10, 255], [0; 4]]);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if `src.len() != dst.len()`.
+    #[inline]
+    pub fn apply_f32(
+        &self,
+        src: &[f32],
+        rescale: Rescale,
+        nodata_rgba: [u8; 4],
+        dst: &mut [[u8; 4]],
+    ) {
+        assert_eq!(
+            src.len(),
+            dst.len(),
+            "src length ({}) must equal dst length ({})",
+            src.len(),
+            dst.len()
+        );
+        for (&v, out) in src.iter().zip(dst.iter_mut()) {
+            *out = if v.is_finite() {
+                self.rgba(rescale.to_index(f64::from(v)))
+            } else {
+                nodata_rgba
+            };
+        }
+    }
+
     /// Map each byte in `src` to its RGB8 colour in `dst`.
     ///
     /// # Panics
@@ -288,6 +344,52 @@ impl NodataPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_fn_builds_in_index_order() {
+        let lut = ColormapLut::from_fn(|i| [i, 1, 2, 3]);
+        for i in 0..=255u8 {
+            assert_eq!(lut.rgba(i), [i, 1, 2, 3]);
+        }
+    }
+
+    #[test]
+    fn apply_f32_nodata_and_finite() {
+        let lut = ColormapLut::from_fn(|i| [i, 0, 0, 255]);
+        let rs = Rescale::new(-1.0, 1.0);
+        let nd = [9, 8, 7, 0];
+        let src = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            -0.3,
+            0.0,
+            0.7,
+            1.0,
+            5.0,
+        ];
+        let mut dst = [[1u8; 4]; 9];
+        lut.apply_f32(&src, rs, nd, &mut dst);
+        for (i, &v) in src.iter().enumerate() {
+            let want = if v.is_finite() {
+                lut.rgba(rs.to_index(f64::from(v)))
+            } else {
+                nd
+            };
+            assert_eq!(dst[i], want, "index {i}");
+        }
+        assert_eq!(dst[0], nd);
+        assert_eq!(dst[1], nd);
+        assert_eq!(dst[2], nd);
+    }
+
+    #[test]
+    #[should_panic(expected = "must equal dst length")]
+    fn apply_f32_length_mismatch_panics() {
+        let lut = ColormapLut::from_fn(|_| [0; 4]);
+        lut.apply_f32(&[0.0], Rescale::new(0.0, 1.0), [0; 4], &mut []);
+    }
 
     #[test]
     fn nodata_palette_reserves_index_zero_and_places_every_byte() {

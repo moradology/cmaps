@@ -175,6 +175,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unknown_name_error_echo_is_bounded() {
+        for len in [20, 100, 10_000] {
+            let long = "x".repeat(len);
+            let msg = long.parse::<Colormap2dName>().unwrap_err().to_string();
+            assert!(
+                !msg.contains(&"x".repeat(65)),
+                "echo not capped at len {len}"
+            );
+            assert!(msg.len() < 300);
+        }
+    }
+
+    #[test]
     fn lut_corners_match_stops_and_names_round_trip() {
         for name in Colormap2dName::ALL {
             assert_eq!(name.as_str().parse::<Colormap2dName>().unwrap(), name);
