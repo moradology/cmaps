@@ -172,10 +172,27 @@ fn fuzz_json(text: &str, linear: Option<&Space>, probes: &[f64], (min, max): (f6
                 }
             }
         }
-        Err(_) => assert!(matches!(
-            parsed.as_ref().map_err(|e| e.kind()),
-            Err(ColormapErrorKind::InvalidJson | ColormapErrorKind::TooManyEntries)
-        )),
+        Err(_) => {
+            let is_array = text
+                .trim_start_matches([' ', '\t', '\r', '\n'])
+                .starts_with('[');
+            match &parsed {
+                Ok(cmap) => {
+                    // Only interval arrays accept Python/TiTiler `±Infinity` / `±1e999`.
+                    assert!(is_array && matches!(cmap.view(), ColormapView::Intervals(_)));
+                }
+                Err(err) if is_array => assert!(matches!(
+                    err.kind(),
+                    ColormapErrorKind::InvalidJson
+                        | ColormapErrorKind::InvalidEntry
+                        | ColormapErrorKind::TooManyEntries
+                )),
+                Err(err) => assert!(matches!(
+                    err.kind(),
+                    ColormapErrorKind::InvalidJson | ColormapErrorKind::TooManyEntries
+                )),
+            }
+        }
     }
     let Ok(cmap) = parsed else { return };
     check_invariants(&cmap);
