@@ -27,8 +27,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features --features json -- -D warnings
       - run: cargo test --all-targets --all-features
       - run: cargo test --no-default-features
+      - run: cargo test --no-default-features --features json
       - run: cargo test --doc --all-features
       - run: cargo doc --no-deps --all-features
         env:
