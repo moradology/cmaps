@@ -23,15 +23,15 @@ fn every_enabled_lut_matches_original_bytes() {
         + 3 * usize::from(cfg!(feature = "rio"));
     assert_eq!(ColormapName::ALL.len(), expected);
     let mut enabled = ColormapName::ALL.iter();
-    for (name, original) in names.into_iter().zip(bytes.chunks_exact(1024)) {
+    for (name, original) in names.into_iter().zip(bytes.as_chunks::<1024>().0) {
         match ColormapName::parse(name) {
             Ok(map) => {
                 assert_eq!(enabled.next(), Some(&map), "{name}");
                 assert_eq!(map.as_str(), name);
                 let lut = map.lut();
                 assert_eq!(lut.rgba_table().as_flattened(), original, "{name}");
-                for (i, pixel) in original.chunks_exact(4).enumerate() {
-                    assert_eq!(lut.rgba_u32()[i].to_le_bytes(), pixel, "{name}[{i}]");
+                for (i, pixel) in original.as_chunks::<4>().0.iter().enumerate() {
+                    assert_eq!(lut.rgba_u32()[i].to_le_bytes(), *pixel, "{name}[{i}]");
                     assert_eq!(lut.rgb()[i], pixel[..3], "{name}[{i}]");
                 }
             }

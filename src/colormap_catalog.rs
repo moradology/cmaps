@@ -21,7 +21,9 @@ impl Table {
         let mut rgb = [[0; 3]; 256];
         let offset = usize::from(self.base) * 768;
         for (channel, plane) in self.data[offset..offset + 768]
-            .chunks_exact(256)
+            .as_chunks::<256>()
+            .0
+            .iter()
             .enumerate()
         {
             let mut value = 0u8;
