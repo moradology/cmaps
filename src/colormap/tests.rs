@@ -147,6 +147,13 @@ fn linear_sorts_dedups_and_returns_exact_colors_at_stops() {
 }
 
 #[test]
+fn srgb_rounds_once_at_the_midpoint() {
+    let ramp = gray_ramp(0.0, 1.0);
+    assert_eq!(ramp.color_at(0.5_f64.next_down()), [127, 127, 127, 255]);
+    assert_eq!(ramp.color_at(0.5), [128, 128, 128, 255]);
+}
+
+#[test]
 fn linear_midpoints_survive_extreme_finite_stops() {
     let ramp = gray_ramp(-3e38, 3e38);
     assert_eq!(ramp.color_at(0.0), [128, 128, 128, 255]);
@@ -330,6 +337,18 @@ fn colormap_space_parses_and_displays() {
         "expected human-readable error, got: {}",
         err.message()
     );
+}
+
+#[test]
+fn to_byte_preserves_tiny_offsets_in_both_directions() {
+    let u = f64::from_bits(1);
+    for end in [2.0, -2.0] {
+        let scale = Rescale::new(0.0, end);
+        let step = u.copysign(end);
+        assert_eq!(scale.to_byte(step), 128.0 * u);
+        assert_eq!(scale.to_byte(3.0 * step), 382.0 * u);
+        assert_eq!(scale.to_byte(-step), 0.0);
+    }
 }
 
 #[test]

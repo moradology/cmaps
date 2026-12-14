@@ -618,8 +618,8 @@ fn ratio(x: f64, lo: f64, hi: f64) -> f64 {
 }
 
 #[inline(always)]
-fn lerp_ch(a: u8, b: u8, t: f32) -> u8 {
-    (f32::from(a) + t * (f32::from(b) - f32::from(a)))
+fn lerp_ch(a: u8, b: u8, t: f64) -> u8 {
+    (f64::from(a) + t * (f64::from(b) - f64::from(a)))
         .round()
         .clamp(0.0, 255.0) as u8
 }
@@ -643,7 +643,7 @@ fn lerp_stops_srgb(stops: &[(f64, [u8; 4])], x: f64) -> [u8; 4] {
     if x == k1 {
         return c1;
     }
-    let t = ratio(x, k0, k1).clamp(0.0, 1.0) as f32;
+    let t = ratio(x, k0, k1).clamp(0.0, 1.0);
     std::array::from_fn(|ch| lerp_ch(c0[ch], c1[ch], t))
 }
 
@@ -666,9 +666,10 @@ fn lerp_stops_oklab(stops: &[(f64, [u8; 4])], lab: &[[f32; 3]], x: f64) -> [u8; 
     if x == k1 {
         return c1;
     }
-    let t = ratio(x, k0, k1).clamp(0.0, 1.0) as f32;
+    let t = ratio(x, k0, k1).clamp(0.0, 1.0);
     let (p, q) = (lab[hi - 1], lab[hi]);
-    let [r, g, b] = crate::oklab::oklab_to_srgb(std::array::from_fn(|k| p[k] + t * (q[k] - p[k])));
+    let [r, g, b] =
+        crate::oklab::oklab_to_srgb(std::array::from_fn(|k| p[k] + t as f32 * (q[k] - p[k])));
     [r, g, b, lerp_ch(c0[3], c1[3], t)]
 }
 
@@ -730,7 +731,15 @@ impl Rescale {
         if !self.min.is_finite() || !self.max.is_finite() || self.min == self.max {
             return 0.0;
         }
-        (ratio(v, self.min, self.max) * 255.0).clamp(0.0, 255.0)
+        let t = ratio(v, self.min, self.max);
+        // A subnormal ratio can lose precision or round to zero before scaling.
+        // For such tiny ratios the numerator is small enough to scale safely.
+        let byte = if t.abs() < f64::MIN_POSITIVE && v != self.min {
+            (v - self.min) * 255.0 / (self.max - self.min)
+        } else {
+            t * 255.0
+        };
+        byte.clamp(0.0, 255.0)
     }
 
     /// [`Self::to_byte`] truncated to a byte, as rio-tiler casts a rescaled array to `uint8`
