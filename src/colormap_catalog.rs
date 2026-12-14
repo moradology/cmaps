@@ -1,44 +1,62 @@
-//! The embedded 211-entry colormap table exported from `rio-tiler` (internal).
+//! Lazy decoding of the rio-tiler 9.4.14 palettes. See PROVENANCE.md and NOTICE.
 
-use crate::lut::ColormapLut;
+use crate::{ColormapLut, ColormapName, name::TABLES};
 use std::sync::OnceLock;
 
-/// Number of catalog colormaps (every [`crate::ColormapName`] but `Grayscale`).
-const CATALOG_LEN: usize = 211;
+const CATALOG_LEN: usize = ColormapName::CATALOG.len();
 
-// 211 x 256 RGBA8 colormaps derived from `rio-tiler` 9.4.14 (BSD-3-Clause). Upstream sources
-// keep their own terms: Matplotlib (PSF-2.0, plus Apache-2.0 / BSD-3-Clause / MIT / Yorick for
-// bundled palettes), cmocean (MIT), ColorBrewer (Apache-2.0), and the `cfastie` / `schwarzwald`
-// tables (CC-BY-SA-3.0). See `PROVENANCE.md` and `NOTICE`.
-/// Planar, byte-delta encoded 211×256×4 RGBA colormap table (216,064 B), in catalog name order.
-/// Plane order per colormap is R, G, B, A; each plane stores wrapping deltas between
-/// consecutive entries.
-const COLORMAPS_PLANAR: &[u8; CATALOG_LEN * 256 * 4] = include_bytes!("colormaps_all.bin");
-
-/// Decode a single catalog LUT from the planar byte-delta table.
-fn decode_lut(index: usize) -> ColormapLut {
-    let planar = COLORMAPS_PLANAR;
-    let base = index * 1024;
-    let mut table = [[0u8; 4]; 256];
-    let mut px = [0u8; 4];
-    for (i, entry) in table.iter_mut().enumerate() {
-        for (k, channel) in px.iter_mut().enumerate() {
-            *channel = channel.wrapping_add(planar[base + k * 256 + i]);
-        }
-        *entry = px;
-    }
-    ColormapLut::from_rgba(&table)
+pub(crate) struct Table {
+    pub(crate) data: &'static [u8],
+    pub(crate) slot: u8,
+    pub(crate) base: u8,
+    pub(crate) reverse: bool,
+    pub(crate) start: u16,
+    pub(crate) end: u16,
 }
 
-/// One lazily initialized LUT per catalog entry (~3.4 KiB static), so looking up a single
-/// colormap decodes and allocates only that entry rather than all 211.
+impl Table {
+    fn decode(&self) -> ColormapLut {
+        // Opaque RGB, three planes of wrapping deltas. Decode directly into
+        // the requested orientation without initializing the other LUT.
+        let mut rgb = [[0; 3]; 256];
+        let offset = usize::from(self.base) * 768;
+        for (channel, plane) in self.data[offset..offset + 768]
+            .chunks_exact(256)
+            .enumerate()
+        {
+            let mut value = 0u8;
+            for (i, &delta) in plane.iter().enumerate() {
+                value = value.wrapping_add(delta);
+                rgb[if self.reverse { 255 - i } else { i }][channel] = value;
+            }
+        }
+
+        // Upstream sampled some reversed ramps independently. Each correction
+        // skips 0..63 RGB bytes, then adds/subtracts one or supplies a literal.
+        let mut corrections = self.data[self.start as usize..self.end as usize].iter();
+        let mut pos = 0;
+        let bytes = rgb.as_flattened_mut();
+        while let Some(&code) = corrections.next() {
+            pos += usize::from(code >> 2);
+            match code & 3 {
+                0 => continue,
+                1 => bytes[pos] += 1,
+                2 => bytes[pos] -= 1,
+                _ => bytes[pos] = *corrections.next().expect("missing literal"),
+            }
+            pos += 1;
+        }
+        ColormapLut::from_rgb(&rgb)
+    }
+}
+
 static SLOTS: [OnceLock<Box<ColormapLut>>; CATALOG_LEN] = [const { OnceLock::new() }; CATALOG_LEN];
 
-/// Return catalog LUT `index`, decoding it on first use.
 #[inline]
 pub(crate) fn catalog_lut(index: usize) -> &'static ColormapLut {
-    SLOTS[index].get_or_init(|| Box::new(decode_lut(index)))
+    let table = &TABLES[index];
+    SLOTS[usize::from(table.slot)].get_or_init(|| Box::new(table.decode()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "catalog"))]
 mod tests;

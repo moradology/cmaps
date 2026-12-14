@@ -24,6 +24,8 @@
 //!
 //! # `ColormapName::Grayscale` vs `ColormapName::Gray`
 //!
+//! With the full catalog enabled:
+//!
 //! * `"grayscale"` parses to `ColormapName::Grayscale`, the exact `0..=255` identity ramp
 //!   (`[i, i, i, 255]`). It is included in `ColormapName::ALL` (212 entries) and omitted from
 //!   `ColormapName::CATALOG` (the 211 `rio-tiler` ramps).
@@ -33,14 +35,17 @@
 //!
 //! # Cargo features
 //!
-//! * `catalog` (default) — the 211 built-in colormaps (`ColormapName`). Disable it to drop
-//!   the ~216 KB embedded table, e.g. for size-sensitive WASM builds.
+//! * `catalog` (default) enables all 211 exported ramps (82,018 bytes of palette data).
+//!   Disable defaults and select `core`, `colorbrewer`, `matplotlib` (includes both),
+//!   `cmocean`, `scientific` (core and cmocean), or `rio` for a smaller catalog.
+//!   Any palette feature enables `ColormapName` with the selected ramps and `Grayscale`.
+//!   Numeric discriminants depend on the enabled set. Persist canonical names instead.
 //! * `json` — TiTiler JSON colormap parsing via `serde_json` (`CustomColormap::from_json`,
 //!   `CustomColormap::from_json_value`, `JsonKind`).
 //!
 //! The crate's code is MIT-licensed. The `catalog` palette data is third-party (Matplotlib,
 //! ColorBrewer, cmocean, rio-tiler and others), including two CC-BY-SA-3.0 tables (`cfastie`,
-//! `schwarzwald`); see `PROVENANCE.md` and `NOTICE`. Builds without `catalog` embed none of it.
+//! `schwarzwald`); see `PROVENANCE.md` and `NOTICE`. Only `rio` embeds these two tables.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations, unreachable_pub)]
@@ -49,11 +54,21 @@
 pub mod bivariate;
 mod color_formula;
 mod colormap;
-#[cfg(feature = "catalog")]
+#[cfg(any(
+    feature = "core",
+    feature = "colorbrewer",
+    feature = "cmocean",
+    feature = "rio"
+))]
 mod colormap_catalog;
 mod error;
 mod lut;
-#[cfg(feature = "catalog")]
+#[cfg(any(
+    feature = "core",
+    feature = "colorbrewer",
+    feature = "cmocean",
+    feature = "rio"
+))]
 mod name;
 pub mod oklab;
 mod srgb;
@@ -68,8 +83,12 @@ pub use colormap::{
 };
 pub use error::{ColorFormulaError, ColorFormulaErrorKind, ColormapError, ColormapErrorKind};
 pub use lut::{ColormapLut, NodataPalette};
-#[cfg(feature = "catalog")]
-#[cfg_attr(docsrs, doc(cfg(feature = "catalog")))]
+#[cfg(any(
+    feature = "core",
+    feature = "colorbrewer",
+    feature = "cmocean",
+    feature = "rio"
+))]
 pub use name::ColormapName;
 
 /// The README example, compiled and run as a doctest.

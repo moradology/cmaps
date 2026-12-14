@@ -18,7 +18,7 @@ import cmocean
 import matplotlib
 import numpy as np
 
-from gen_colormaps import NAMES_RS, OUT_BIN, encode_planar_delta, parse_catalog_names
+from gen_colormaps import OUT, ROOT, generate
 
 BASE = "https://raw.githubusercontent.com/cogeotiff/rio-tiler/59514ff8b1f15d4941ea2c8bcd31b44a153d774c/rio_tiler/cmap"
 CUSTOM = {"cfastie", "rplumbo", "schwarzwald"}
@@ -65,7 +65,7 @@ def check_additional_references(blob, names):
 
 
 def check_table(blob, index, table, source):
-    if encode_planar_delta(table.tolist()) != blob[index * 1024 : (index + 1) * 1024]:
+    if table.astype("uint8").tobytes() != blob[index * 1024 : (index + 1) * 1024]:
         raise SystemExit(f"Source mismatch for {source}")
 
 
@@ -75,9 +75,12 @@ def main():
         "cmocean": {n.lower(): c for n, c in cmocean.cm.cmap_d.items()},
     }
     counts = Counter()
+    rgb = {}
     samples = np.linspace(0, 1, 256)
-    blob = OUT_BIN.read_bytes()
-    names = parse_catalog_names(NAMES_RS)
+    # The pre-deduplication API recording starts with the synthetic identity ramp.
+    data = ROOT / "tests/data"
+    blob = (data / "catalog.rgba").read_bytes()[1024:]
+    names = (data / "catalog_names.txt").read_text().splitlines()[1:]
     if len(blob) != 1024 * len(names):
         raise SystemExit("Unexpected embedded table length")
     for index, name in enumerate(names):
@@ -90,8 +93,12 @@ def main():
                 raise SystemExit(f"No source for {name}")
             table = (sources[family][name](samples) * 255).astype("uint8")
         check_table(blob, index, table, f"{name} ({family})")
+        rgb[name] = table[:, :3].astype("uint8").tobytes()
         counts[family] += 1
     check_additional_references(blob, names)
+    for filename, expected in generate(rgb).items():
+        if (OUT / filename).read_bytes() != expected:
+            raise SystemExit(f"Embedded data mismatch: {filename}")
     print(f"Matched {len(names)} tables: {dict(counts)}")
 
 

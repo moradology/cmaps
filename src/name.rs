@@ -6,18 +6,18 @@ use std::sync::OnceLock;
 
 /// Defines [`ColormapName`], its `ALL` table, and the sorted catalog name table from one list.
 ///
-/// Each row is `Variant => "canonical_name"`; the variant is the name in UpperCamelCase,
-/// split on `_`. Rows must stay sorted by name (catalog order is the order of the planar data
-/// in `colormaps_all.bin`, and `FromStr` binary-searches it). `scripts/gen_colormaps.py` reads
-/// the names from this list.
+/// Generated rows select a family blob, an RGB base, and optional reverse corrections.
 macro_rules! catalog {
-    ($($variant:ident => $name:literal,)*) => {
-        /// A built-in colormap: the identity grayscale ramp or one of the 211 `rio-tiler`
+    ($(
+        $variant:ident => $name:literal, $feature:literal, $blob:ident, $slot:ident,
+        $base:literal, $reverse:literal, $start:literal, $end:literal;
+    )*) => {
+        /// A built-in colormap: the identity grayscale ramp or one of the enabled `rio-tiler`
         /// catalog colormaps (matplotlib, cmocean, ColorBrewer and rio-tiler's own ramps,
         /// each with its `_r` reversed variant where upstream has one).
         ///
         /// Parse with [`str::parse`] or [`ColormapName::parse`] (trims whitespace,
-        /// case-insensitive, accepts the aliases `grey` = `gray` and `ndvi` = `rdylgn`), then
+        /// case-insensitive, accepts `grey` and `ndvi` when their targets are enabled), then
         /// call [`ColormapName::lut`]. Every variant round-trips:
         /// `name.as_str().parse() == Ok(name)`.
         ///
@@ -25,6 +25,7 @@ macro_rules! catalog {
         /// by [`ColormapName::CATALOG`] in sorted canonical name order.
         ///
         /// ```
+        /// # #[cfg(feature = "catalog")] {
         /// use cmaps::ColormapName;
         ///
         /// let name: ColormapName = " Viridis ".parse().unwrap();
@@ -34,255 +35,61 @@ macro_rules! catalog {
         /// assert_eq!("grayscale".parse(), Ok(ColormapName::Grayscale));
         /// assert_eq!("ndvi".parse(), Ok(ColormapName::Rdylgn));
         /// assert_eq!(ColormapName::Grey, ColormapName::Gray);
+        /// # }
         /// ```
         #[non_exhaustive]
         #[repr(u8)]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum ColormapName {
             /// `grayscale`: the identity `0..=255` ramp, used to draw a single band without a
-            /// colormap. Distinct from matplotlib's [`ColormapName::Gray`], which differs by 1
+            /// colormap. Distinct from matplotlib's `ColormapName::Gray`, which differs by 1
             /// in 24 entries.
             Grayscale,
             $(
+                #[cfg(feature = $feature)]
                 #[doc = concat!("`", $name, "`")]
                 $variant,
             )*
         }
 
         /// Sorted canonical names of the catalog colormaps; entry `i` is variant `i + 1`.
-        const CATALOG_NAMES: &[&str] = &[$($name,)*];
+        const CATALOG_NAMES: &[&str] = &[$(#[cfg(feature = $feature)] $name,)*];
+
+        pub(crate) static TABLES: &[crate::colormap_catalog::Table] = &[$(
+            #[cfg(feature = $feature)]
+            crate::colormap_catalog::Table {
+                data: $blob,
+                slot: ColormapName::$slot as u8 - 1,
+                base: $base,
+                reverse: $reverse,
+                start: $start,
+                end: $end,
+            },
+        )*];
 
         impl ColormapName {
-            /// The 211 `rio-tiler` catalog colormaps in sorted canonical name order (every
+            /// The enabled `rio-tiler` catalog colormaps in sorted canonical name order (every
             /// variant except [`ColormapName::Grayscale`]).
-            pub const CATALOG: &'static [Self] = &[$(Self::$variant,)*];
+            pub const CATALOG: &'static [Self] = &[$(#[cfg(feature = $feature)] Self::$variant,)*];
 
             /// Every colormap, [`ColormapName::Grayscale`] first and then [`Self::CATALOG`]
-            /// (212 entries).
-            pub const ALL: &'static [Self] = &[Self::Grayscale, $(Self::$variant,)*];
+            /// (212 entries with `catalog`).
+            pub const ALL: &'static [Self] = &[Self::Grayscale, $(#[cfg(feature = $feature)] Self::$variant,)*];
         }
     };
 }
 
-catalog! {
-    Accent => "accent",
-    AccentR => "accent_r",
-    Afmhot => "afmhot",
-    AfmhotR => "afmhot_r",
-    Algae => "algae",
-    AlgaeR => "algae_r",
-    Amp => "amp",
-    AmpR => "amp_r",
-    Autumn => "autumn",
-    AutumnR => "autumn_r",
-    Balance => "balance",
-    BalanceR => "balance_r",
-    Binary => "binary",
-    BinaryR => "binary_r",
-    Blues => "blues",
-    BluesR => "blues_r",
-    Bone => "bone",
-    BoneR => "bone_r",
-    Brbg => "brbg",
-    BrbgR => "brbg_r",
-    Brg => "brg",
-    BrgR => "brg_r",
-    Bugn => "bugn",
-    BugnR => "bugn_r",
-    Bupu => "bupu",
-    BupuR => "bupu_r",
-    Bwr => "bwr",
-    BwrR => "bwr_r",
-    Cfastie => "cfastie",
-    Cividis => "cividis",
-    CividisR => "cividis_r",
-    Cmrmap => "cmrmap",
-    CmrmapR => "cmrmap_r",
-    Cool => "cool",
-    CoolR => "cool_r",
-    Coolwarm => "coolwarm",
-    CoolwarmR => "coolwarm_r",
-    Copper => "copper",
-    CopperR => "copper_r",
-    Cubehelix => "cubehelix",
-    CubehelixR => "cubehelix_r",
-    Curl => "curl",
-    CurlR => "curl_r",
-    Dark2 => "dark2",
-    Dark2R => "dark2_r",
-    Deep => "deep",
-    DeepR => "deep_r",
-    Delta => "delta",
-    DeltaR => "delta_r",
-    Dense => "dense",
-    DenseR => "dense_r",
-    Diff => "diff",
-    DiffR => "diff_r",
-    Flag => "flag",
-    FlagR => "flag_r",
-    GistEarth => "gist_earth",
-    GistEarthR => "gist_earth_r",
-    GistGray => "gist_gray",
-    GistGrayR => "gist_gray_r",
-    GistHeat => "gist_heat",
-    GistHeatR => "gist_heat_r",
-    GistNcar => "gist_ncar",
-    GistNcarR => "gist_ncar_r",
-    GistRainbow => "gist_rainbow",
-    GistRainbowR => "gist_rainbow_r",
-    GistStern => "gist_stern",
-    GistSternR => "gist_stern_r",
-    GistYarg => "gist_yarg",
-    GistYargR => "gist_yarg_r",
-    Gnbu => "gnbu",
-    GnbuR => "gnbu_r",
-    Gnuplot => "gnuplot",
-    Gnuplot2 => "gnuplot2",
-    Gnuplot2R => "gnuplot2_r",
-    GnuplotR => "gnuplot_r",
-    Gray => "gray",
-    GrayR => "gray_r",
-    Greens => "greens",
-    GreensR => "greens_r",
-    Greys => "greys",
-    GreysR => "greys_r",
-    Haline => "haline",
-    HalineR => "haline_r",
-    Hot => "hot",
-    HotR => "hot_r",
-    Hsv => "hsv",
-    HsvR => "hsv_r",
-    Ice => "ice",
-    IceR => "ice_r",
-    Inferno => "inferno",
-    InfernoR => "inferno_r",
-    Jet => "jet",
-    JetR => "jet_r",
-    Magma => "magma",
-    MagmaR => "magma_r",
-    Matter => "matter",
-    MatterR => "matter_r",
-    NipySpectral => "nipy_spectral",
-    NipySpectralR => "nipy_spectral_r",
-    Ocean => "ocean",
-    OceanR => "ocean_r",
-    Oranges => "oranges",
-    OrangesR => "oranges_r",
-    Orrd => "orrd",
-    OrrdR => "orrd_r",
-    Oxy => "oxy",
-    OxyR => "oxy_r",
-    Paired => "paired",
-    PairedR => "paired_r",
-    Pastel1 => "pastel1",
-    Pastel1R => "pastel1_r",
-    Pastel2 => "pastel2",
-    Pastel2R => "pastel2_r",
-    Phase => "phase",
-    PhaseR => "phase_r",
-    Pink => "pink",
-    PinkR => "pink_r",
-    Piyg => "piyg",
-    PiygR => "piyg_r",
-    Plasma => "plasma",
-    PlasmaR => "plasma_r",
-    Prgn => "prgn",
-    PrgnR => "prgn_r",
-    Prism => "prism",
-    PrismR => "prism_r",
-    Pubu => "pubu",
-    PubuR => "pubu_r",
-    Pubugn => "pubugn",
-    PubugnR => "pubugn_r",
-    Puor => "puor",
-    PuorR => "puor_r",
-    Purd => "purd",
-    PurdR => "purd_r",
-    Purples => "purples",
-    PurplesR => "purples_r",
-    Rain => "rain",
-    RainR => "rain_r",
-    Rainbow => "rainbow",
-    RainbowR => "rainbow_r",
-    Rdbu => "rdbu",
-    RdbuR => "rdbu_r",
-    Rdgy => "rdgy",
-    RdgyR => "rdgy_r",
-    Rdpu => "rdpu",
-    RdpuR => "rdpu_r",
-    Rdylbu => "rdylbu",
-    RdylbuR => "rdylbu_r",
-    Rdylgn => "rdylgn",
-    RdylgnR => "rdylgn_r",
-    Reds => "reds",
-    RedsR => "reds_r",
-    Rplumbo => "rplumbo",
-    Schwarzwald => "schwarzwald",
-    Seismic => "seismic",
-    SeismicR => "seismic_r",
-    Set1 => "set1",
-    Set1R => "set1_r",
-    Set2 => "set2",
-    Set2R => "set2_r",
-    Set3 => "set3",
-    Set3R => "set3_r",
-    Solar => "solar",
-    SolarR => "solar_r",
-    Spectral => "spectral",
-    SpectralR => "spectral_r",
-    Speed => "speed",
-    SpeedR => "speed_r",
-    Spring => "spring",
-    SpringR => "spring_r",
-    Summer => "summer",
-    SummerR => "summer_r",
-    Tab10 => "tab10",
-    Tab10R => "tab10_r",
-    Tab20 => "tab20",
-    Tab20R => "tab20_r",
-    Tab20b => "tab20b",
-    Tab20bR => "tab20b_r",
-    Tab20c => "tab20c",
-    Tab20cR => "tab20c_r",
-    Tarn => "tarn",
-    TarnR => "tarn_r",
-    Tempo => "tempo",
-    TempoR => "tempo_r",
-    Terrain => "terrain",
-    TerrainR => "terrain_r",
-    Thermal => "thermal",
-    ThermalR => "thermal_r",
-    Topo => "topo",
-    TopoR => "topo_r",
-    Turbid => "turbid",
-    TurbidR => "turbid_r",
-    Turbo => "turbo",
-    TurboR => "turbo_r",
-    Twilight => "twilight",
-    TwilightR => "twilight_r",
-    TwilightShifted => "twilight_shifted",
-    TwilightShiftedR => "twilight_shifted_r",
-    Viridis => "viridis",
-    ViridisR => "viridis_r",
-    Winter => "winter",
-    WinterR => "winter_r",
-    Wistia => "wistia",
-    WistiaR => "wistia_r",
-    Ylgn => "ylgn",
-    YlgnR => "ylgn_r",
-    Ylgnbu => "ylgnbu",
-    YlgnbuR => "ylgnbu_r",
-    Ylorbr => "ylorbr",
-    YlorbrR => "ylorbr_r",
-    Ylorrd => "ylorrd",
-    YlorrdR => "ylorrd_r",
-}
+include!("colormap_catalog/names.rs");
 
 const MAX_NAME_LEN: usize = "twilight_shifted_r".len();
 
 /// Spellings that are not catalog names but alias a catalog colormap.
-const ALIASES: &[(&str, ColormapName)] =
-    &[("grey", ColormapName::Gray), ("ndvi", ColormapName::Rdylgn)];
+const ALIASES: &[(&str, ColormapName)] = &[
+    #[cfg(feature = "core")]
+    ("grey", ColormapName::Gray),
+    #[cfg(feature = "colorbrewer")]
+    ("ndvi", ColormapName::Rdylgn),
+];
 
 /// The identity `0..=255` grayscale table.
 const fn identity_grayscale_rgb() -> [[u8; 3]; 256] {
@@ -299,10 +106,12 @@ const fn identity_grayscale_rgb() -> [[u8; 3]; 256] {
 impl ColormapName {
     /// Alias of [`ColormapName::Gray`] (British spelling `grey`).
     #[allow(non_upper_case_globals)]
+    #[cfg(feature = "core")]
     pub const Grey: Self = Self::Gray;
 
     /// Alias of [`ColormapName::Rdylgn`] (TiTiler's `ndvi` spelling).
     #[allow(non_upper_case_globals)]
+    #[cfg(feature = "colorbrewer")]
     pub const Ndvi: Self = Self::Rdylgn;
 
     /// Parse a colormap name (convenience wrapper over [`std::str::FromStr`]).
@@ -369,7 +178,7 @@ impl std::str::FromStr for ColormapName {
     type Err = ColormapError;
 
     /// Parse a colormap name: surrounding whitespace is trimmed, case is ignored, and the
-    /// aliases `grey` and `ndvi` are accepted. Unknown names are
+    /// aliases `grey` and `ndvi` are accepted when their targets are enabled. Unknown names are
     /// [`ColormapErrorKind::UnknownName`].
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let trimmed = s.trim();

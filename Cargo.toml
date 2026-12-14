@@ -24,9 +24,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
 
 [features]
 default = ["catalog"]
-## The 211 built-in colormaps (~216 KB of embedded third-party palette data,
-## including two CC-BY-SA-3.0 tables; see PROVENANCE.md).
-catalog = []
+## All rio-tiler palettes, including the two CC-BY-SA-3.0 tables in rio.
+catalog = ["matplotlib", "scientific", "rio"]
+core = []
+colorbrewer = []
+matplotlib = ["core", "colorbrewer"]
+cmocean = []
+scientific = ["core", "cmocean"]
+rio = []
 ## TiTiler custom JSON colormap parsing.
 json = ["dep:serde", "dep:serde_json"]
 
