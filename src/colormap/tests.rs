@@ -105,7 +105,14 @@ fn linear_sorts_dedups_and_returns_exact_colors_at_stops() {
         assert_eq!(ramp.color_at(10.0), [255, 0, 0, 255], "{space}");
         assert_eq!(ramp.color_at(-1e9), [0, 0, 255, 255], "clamped low");
         assert_eq!(ramp.color_at(1e9), [255, 0, 0, 255], "clamped high");
-        let _ = ramp.color_at(f64::NAN);
+        assert_eq!(
+            ramp.color_at(f64::NAN),
+            [0; 4],
+            "{space}: NaN is transparent"
+        );
+        let mut out = [[1u8; 4]];
+        ramp.apply_f32(&[f32::NAN], &mut out);
+        assert_eq!(out, [[0; 4]], "{space}: apply_f32 NaN");
     }
 }
 
@@ -471,4 +478,129 @@ fn rescale_to_index_exact_rational_at_boundaries_and_interior() {
     assert_eq!(rev.to_index((-1.0_f64).next_up()), 254);
     assert_eq!(rev.to_index(-1.0), 255);
     assert_eq!(rev.to_index(2.0), 0);
+}
+
+/// The specification: the last span with `lo <= key < hi`, else transparent.
+fn reference_interval(spans: &[(f64, f64, [u8; 4])], key: f64) -> [u8; 4] {
+    spans
+        .iter()
+        .rev()
+        .find(|&&(lo, hi, _)| key >= lo && key < hi)
+        .map_or([0; 4], |&(_, _, c)| c)
+}
+
+fn next_up(x: f64) -> f64 {
+    if x == f64::INFINITY || x.is_nan() {
+        return x;
+    }
+    if x == 0.0 {
+        return f64::from_bits(1);
+    }
+    let b = x.to_bits();
+    f64::from_bits(if x > 0.0 { b + 1 } else { b - 1 })
+}
+
+fn next_down(x: f64) -> f64 {
+    -next_up(-x)
+}
+
+/// Keys around every bound (the bound and its neighbours by one ULP) plus special values.
+fn probe_keys(spans: &[(f64, f64, [u8; 4])]) -> Vec<f64> {
+    let mut keys = vec![
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::MAX,
+        f64::MIN,
+        0.0,
+        -0.0,
+        f64::MIN_POSITIVE,
+    ];
+    for &(lo, hi, _) in spans {
+        for b in [lo, hi] {
+            keys.extend([b, next_up(b), next_down(b)]);
+        }
+    }
+    keys
+}
+
+fn assert_interval_parity(spans: &[(f64, f64, [u8; 4])]) {
+    let cmap = CustomColormap::intervals(spans.iter().copied()).unwrap();
+    assert!(matches!(cmap.view(), ColormapView::Intervals(s) if s == spans));
+    let keys = probe_keys(spans);
+    for &key in &keys {
+        let want = reference_interval(spans, key);
+        assert_eq!(cmap.color_at(key), want, "key {key:e}");
+        if key.fract() == 0.0 && key.abs() < 9.0e15 {
+            assert_eq!(cmap.color_at_i64(key as i64), want, "i64 key {key:e}");
+        }
+    }
+    // f32 inputs go through the same table.
+    let f32s: Vec<f32> = keys.iter().map(|&k| k as f32).collect();
+    let mut out = vec![[0u8; 4]; f32s.len()];
+    cmap.apply_f32(&f32s, &mut out);
+    for (&v, &got) in f32s.iter().zip(&out) {
+        assert_eq!(got, reference_interval(spans, f64::from(v)), "f32 {v:e}");
+    }
+}
+
+#[test]
+fn flattened_intervals_match_a_linear_scan() {
+    let c = |n: u8| [n, n, n, 255];
+    let inf = f64::INFINITY;
+    // Overlapping, nested, touching, duplicated and out-of-order spans.
+    assert_interval_parity(&[
+        (0.0, 10.0, c(1)),
+        (5.0, 15.0, c(2)),
+        (2.0, 3.0, c(3)),
+        (20.0, 30.0, c(4)),
+        (10.0, 20.0, c(5)),
+        (0.0, 10.0, c(6)),
+        (2.5, 2.5, c(7)),
+    ]);
+    // Earlier span re-exposed after a later nested one closes.
+    assert_interval_parity(&[(0.0, 100.0, c(1)), (40.0, 60.0, c(2))]);
+    // Empty spans (lo > hi and lo == hi) match nothing, even over a real span.
+    assert_interval_parity(&[(0.0, 10.0, c(1)), (8.0, 2.0, c(2)), (5.0, 5.0, c(3))]);
+    assert_interval_parity(&[(9.0, 1.0, c(1))]);
+    // Open-ended spans and infinities.
+    assert_interval_parity(&[(-inf, 0.0, c(1)), (0.0, inf, c(2))]);
+    assert_interval_parity(&[(-inf, inf, c(1)), (0.0, 1.0, c(2))]);
+    assert_interval_parity(&[(inf, inf, c(1)), (-inf, -inf, c(2)), (inf, -inf, c(3))]);
+    // Signed zeros and subnormal / extreme bounds.
+    assert_interval_parity(&[(-0.0, 1.0, c(1)), (-1.0, 0.0, c(2))]);
+    assert_interval_parity(&[(f64::MIN, f64::MAX, c(1)), (f64::from_bits(1), 1.0, c(2))]);
+    // Bounds one ULP apart.
+    let x = 1.0;
+    assert_interval_parity(&[(x, next_up(x), c(1)), (next_down(x), x, c(2))]);
+    // Integer keys beyond 2^53 are compared exactly.
+    let cmap = CustomColormap::intervals([(0.0, 9_223_372_036_854_775_808.0, c(1))]).unwrap();
+    assert_eq!(cmap.color_at_i64(i64::MAX), c(1));
+    assert_eq!(cmap.color_at_i64(-1), [0; 4]);
+}
+
+#[test]
+fn flattened_intervals_match_a_linear_scan_for_4096_spans() {
+    // Deterministic pseudo-random spans on a coarse grid so bounds collide and overlap.
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let spans: Vec<_> = (0..CustomColormap::MAX_ENTRIES)
+        .map(|i| {
+            let lo = (next() % 1500) as f64 * 0.5;
+            let hi = (next() % 1500) as f64 * 0.5; // may be <= lo: an empty span
+            (lo, hi, [i as u8, (i >> 8) as u8, 7, 255])
+        })
+        .collect();
+    assert_interval_parity(&spans);
+    // Plus a sweep of regular keys, including every half-step.
+    let cmap = CustomColormap::intervals(spans.iter().copied()).unwrap();
+    for k in -4..1510 {
+        let key = f64::from(k) * 0.5;
+        assert_eq!(cmap.color_at(key), reference_interval(&spans, key), "{key}");
+    }
 }
