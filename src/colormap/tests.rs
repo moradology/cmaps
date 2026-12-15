@@ -634,6 +634,42 @@ fn flattened_intervals_match_a_linear_scan() {
 }
 
 #[test]
+fn sorted_disjoint_intervals_match_a_linear_scan() {
+    let spans = [
+        (f64::NEG_INFINITY, -0.0, BLACK),
+        (0.0, 1.0, WHITE),
+        (1.0, 2.0, BLACK),
+        (next_up(2.0), f64::INFINITY, WHITE),
+    ];
+    assert_interval_parity(&spans);
+    let cmap = CustomColormap::intervals(spans).unwrap();
+    assert_eq!(cmap.color_at(-0.0), WHITE);
+    assert_eq!(cmap.color_at(0.0), WHITE);
+    assert_eq!(cmap.color_at(1.0), BLACK);
+    assert_eq!(cmap.color_at(2.0), [0; 4]);
+    assert_eq!(cmap.color_at(f64::INFINITY), [0; 4]);
+
+    // Alternate shared endpoints and gaps, with a distinct colour per span.
+    let large: Vec<_> = (0..1024_u32)
+        .map(|i| {
+            let lo = f64::from(i) * 2.0;
+            (lo, lo + 2.0 - f64::from(i % 2), (i + 1).to_le_bytes())
+        })
+        .collect();
+    assert_interval_parity(&large);
+}
+
+#[test]
+fn late_overlap_or_out_of_order_span_preserves_last_match() {
+    let prefix = [(-2.0, 0.0, BLACK), (0.0, 3.0, WHITE), (4.0, 6.0, BLACK)];
+    for last in [(5.0, 7.0, WHITE), (1.0, 2.0, BLACK), (3.0, 4.0, WHITE)] {
+        let mut spans = prefix.to_vec();
+        spans.push(last);
+        assert_interval_parity(&spans);
+    }
+}
+
+#[test]
 fn flattened_intervals_match_a_linear_scan_for_4096_spans() {
     // Deterministic pseudo-random spans on a coarse grid so bounds collide and overlap.
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
