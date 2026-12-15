@@ -1,8 +1,13 @@
-//! Colormaps, zero-allocation 256-entry LUTs, and `rio-color` style color formulas.
+//! Colormaps, lazily cached 256-entry LUTs with allocation-free pixel lookup, and
+//! `rio-color` style color formulas.
 //!
 //! * `ColormapName` (`catalog` feature) — 211 built-in named colormaps (matplotlib, cmocean,
-//!   ColorBrewer and rio-tiler custom ramps) plus the identity `Grayscale` ramp, each resolved
-//!   to a static [`ColormapLut`] with no per-call allocation.
+//!   ColorBrewer and rio-tiler custom ramps) plus the identity `Grayscale` ramp.
+//!   `ColormapName::lut()` allocates and caches each catalog LUT on first use.
+//!   `Grayscale` uses static storage.
+//! * [`ColormapLut`] — [`ColormapLut::rgba_table`] and [`ColormapLut::nodata_palette`] each
+//!   allocate and cache their result on first use. Pixel lookups via [`ColormapLut::rgba`]
+//!   and [`ColormapLut::rgb_at`] never allocate.
 //! * [`CustomColormap`] — discrete, linear and interval colormaps, built in code or (with the
 //!   `json` feature) from TiTiler-style JSON. [`Rescale`] maps values into `0..=255`.
 //! * [`ColorFormula`] — `Gamma`, `Sigmoidal` and `Saturation` operations compiled into LUTs.
