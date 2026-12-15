@@ -1,6 +1,6 @@
 [package]
 name = "cmaps"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT AND BSD-3-Clause AND Apache-2.0 AND PSF-2.0 AND CC-BY-SA-3.0 AND LicenseRef-Yorick"
@@ -10,13 +10,13 @@ readme = "README.md"
 keywords = ["colormap", "color", "palette", "raster", "gis"]
 categories = ["graphics", "science", "multimedia::images", "wasm"]
 include = [
-    "src/**",
-    "examples/**",
-    "LICENSES/**",
-    "README.md",
-    "LICENSE",
-    "NOTICE",
-    "PROVENANCE.md",
+    "/src/**",
+    "/examples/**",
+    "/LICENSES/**",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+    "/PROVENANCE.md",
 ]
 
 [lints.rust]

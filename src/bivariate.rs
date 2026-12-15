@@ -66,6 +66,7 @@ impl Lut2d {
 /// Each preset is defined only by its four [`corners`](Self::corners); see `PROVENANCE.md` for
 /// their sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum Colormap2dName {
     /// Grey × red × cyan, from the corner colors of a scheme in Joshua Stevens'
     /// "Bivariate Choropleth Maps: A How-to Guide".

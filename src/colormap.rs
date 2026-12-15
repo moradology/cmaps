@@ -776,6 +776,7 @@ impl Rescale {
 
 /// Colour space in which linear ramps are interpolated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum ColormapSpace {
     /// Per-channel sRGB lerp (TiTiler default).
     #[default]
