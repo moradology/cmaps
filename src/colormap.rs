@@ -69,6 +69,28 @@ struct Intervals {
 impl Intervals {
     /// `spans` must have strictly increasing bounds within each pair.
     fn new(spans: Vec<(f64, f64, [u8; 4])>) -> Self {
+        // Half-open spans may share an endpoint. For sorted, disjoint input
+        // we can emit the same table in one pass without sorting or a sweep.
+        if spans.windows(2).all(|pair| pair[0].1 <= pair[1].0) {
+            let mut bounds = Vec::with_capacity(2 * spans.len());
+            let mut colors = Vec::with_capacity(2 * spans.len() + 1);
+            for &(lo, hi, color) in &spans {
+                if bounds.last() != Some(&lo) {
+                    // Below the first span or in a gap. Canonicalise signed zero.
+                    bounds.push(lo + 0.0);
+                    colors.push([0; 4]);
+                }
+                bounds.push(hi + 0.0);
+                colors.push(color);
+            }
+            colors.push([0; 4]);
+            return Self {
+                spans,
+                bounds,
+                colors,
+            };
+        }
+
         // `+ 0.0` canonicalises -0.0, which compares equal to 0.0.
         let mut bounds: Vec<f64> = spans
             .iter()
@@ -335,6 +357,8 @@ impl CustomColormap {
     /// Interval map from `(min, max, rgba)` half-open spans `[min, max)`. Bounds may be
     /// infinite for open-ended spans; when several spans contain a key, the last one wins, and
     /// keys in no span map to transparent black.
+    /// Construction takes `O(n)` for sorted, non-overlapping spans and `O(n log n)`
+    /// otherwise. Lookup takes `O(log n)` in either case.
     ///
     /// Errors: [`ColormapErrorKind::Empty`] for no spans, [`ColormapErrorKind::TooManyEntries`]
     /// for more than [`Self::MAX_ENTRIES`], and [`ColormapErrorKind::InvalidEntry`] unless
