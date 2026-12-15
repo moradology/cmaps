@@ -112,4 +112,7 @@ uv run --python 3.12 scripts/check_palette_sources.py   # tables vs. Matplotlib/
 cargo +nightly fuzz run custom_map               # also: formula_buffer
 ```
 
+`scripts/check_palette_sources.py` requires outbound network access to fetch
+upstream palette definitions. It has no offline fallback.
+
 Release steps are in [RELEASING.md](RELEASING.md).
