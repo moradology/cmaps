@@ -36,6 +36,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo package --list
+      - run: cargo package
   docsrs:
     runs-on: ubuntu-24.04
     steps:
