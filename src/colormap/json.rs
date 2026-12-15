@@ -11,6 +11,7 @@ use std::fmt;
 /// An array (`[[[min, max], color], ...]`) is always an interval map; the kind decides what an
 /// object (`{"key": color, ...}`) is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum JsonKind {
     /// An object is a discrete class map with integer keys (TiTiler's default).
     #[default]
