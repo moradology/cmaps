@@ -25,10 +25,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # Regenerate the recordings from the pinned upstream and fail on any drift.
       - run: uv run scripts/gen_apply_cmap_oracle.py --check
+      - run: uv run scripts/gen_color_formula_oracle.py --check
       - run: uv run scripts/gen_colormaps.py --verify
       # Replay them against cmaps.
       - run: cargo test --test apply_cmap_oracle
       - run: cargo test --lib color_formula::rio_tests
+      - run: cargo test --test color_space_overflow_oracle
   release-check:
     name: Verify release candidate
     needs: rio-tiler

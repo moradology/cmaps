@@ -1,13 +1,15 @@
 use super::*;
 use std::path::Path;
 
-/// Load the rio-tiler recording from `tests/data/color_formula_rio.txt`, or return `None` when
-/// the fixture is absent (e.g. inside a published crates.io tarball where `tests/` is excluded).
+/// Cargo packages include the original manifest but exclude `tests/`. Require the
+/// recording everywhere else, including source trees without Git metadata.
 fn load_rio_fixture() -> Option<String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/color_formula_rio.txt");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = root.join("tests/data/color_formula_rio.txt");
+    let packaged = root.join("Cargo.toml.orig").is_file() && !root.join(".git").exists();
     match std::fs::read_to_string(&path) {
         Ok(s) => Some(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) if packaged && e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => panic!("failed to read {}: {e}", path.display()),
     }
 }
