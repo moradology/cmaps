@@ -135,7 +135,7 @@ fn static_rgba_views_share_storage_and_match_cpu_luts() {
         assert_eq!(bytes.as_ptr(), table[0].as_ptr());
         assert_eq!(bytes.len(), 1024);
         assert_eq!(table, name.lut().rgba_table(), "{name}");
-        for (pixel, chunk) in table.iter().zip(bytes.chunks_exact(4)) {
+        for (pixel, chunk) in table.iter().zip(bytes.as_chunks::<4>().0) {
             assert_eq!(pixel, chunk);
         }
     }
