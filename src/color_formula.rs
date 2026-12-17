@@ -132,6 +132,7 @@ fn parse_channels(tok: &str) -> Result<[bool; 3], ColorFormulaError> {
     let mut chosen = [false; 3];
     for ch in tok.chars() {
         match ch.to_ascii_uppercase() {
+            ',' => continue,
             'R' | '1' => chosen[0] = true,
             'G' | '2' => chosen[1] = true,
             'B' | '3' => chosen[2] = true,
@@ -144,6 +145,38 @@ fn parse_channels(tok: &str) -> Result<[bool; 3], ColorFormulaError> {
         }
     }
     Ok(chosen)
+}
+
+fn separator(c: char) -> bool {
+    c.is_whitespace() || c == ','
+}
+
+fn next_field<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    let input = rest.trim_start_matches(separator);
+    let (field, tail) = input.split_once(separator).unwrap_or((input, ""));
+    *rest = tail;
+    (!field.is_empty()).then_some(field)
+}
+
+/// Keep commas within a channel word if all numeric arguments follow it.
+/// Otherwise they separate arguments, as in `Sigmoidal RGB,10 0.5`.
+fn next_selector<'a>(rest: &mut &'a str, numbers: usize) -> Option<&'a str> {
+    let input = rest.trim_start_matches(separator);
+    if let Some((word, tail)) = input.split_once(char::is_whitespace)
+        && word.contains(',')
+        && word
+            .chars()
+            .all(|c| matches!(c.to_ascii_lowercase(), 'r' | 'g' | 'b' | '0'..='9' | ','))
+    {
+        let mut lookahead = tail;
+        if (0..numbers)
+            .all(|_| next_field(&mut lookahead).is_some_and(|s| s.parse::<f64>().is_ok()))
+        {
+            *rest = tail;
+            return Some(word);
+        }
+    }
+    next_field(rest)
 }
 
 /// Parse a numeric argument, naming it in the error.
@@ -339,6 +372,9 @@ impl ColorFormula {
 
     /// Parse and compile a formula such as `"Gamma RGB 1.5 Sigmoidal RGB 15 0.35 Saturation 1.2"`.
     ///
+    /// Channels can be compact or comma-separated within one word (`rg`, `R,G`,
+    /// or `1,2`). Commas between operations are optional.
+    ///
     /// Errors, by [`ColorFormulaErrorKind`]: `TooLong` past [`Self::MAX_LEN`] bytes,
     /// `TooManyStages` past [`Self::MAX_STAGES`] stages, `UnknownOp` for an operation other
     /// than `Gamma` / `Sigmoidal` / `Saturation`, and `BadArgument` for a missing or invalid
@@ -354,15 +390,20 @@ impl ColorFormula {
                 ),
             ));
         }
-        let mut tokens = formula
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|t| !t.is_empty());
-
+        let mut rest = formula;
         let mut stages = Vec::new();
         let mut pending = Pending::Identity;
-        while let Some(op) = tokens.next() {
+        while let Some(op) = next_field(&mut rest) {
             let mut args = |n: usize, usage: &str| -> Result<Vec<&str>, ColorFormulaError> {
-                let args: Vec<&str> = tokens.by_ref().take(n).collect();
+                let args: Vec<&str> = (0..n)
+                    .map_while(|i| {
+                        if i == 0 && n > 1 {
+                            next_selector(&mut rest, n - 1)
+                        } else {
+                            next_field(&mut rest)
+                        }
+                    })
+                    .collect();
                 if args.len() == n {
                     Ok(args)
                 } else {
