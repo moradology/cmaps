@@ -3,14 +3,19 @@ use super::*;
 #[test]
 fn space_separated_and_ordered_saturation_and_channel_validation() {
     // Space-separated rio-color formula must match comma-separated
-    let f_space = ColorFormula::parse("Gamma RGB 2.0 Saturation 0.0 Sigmoidal RGB 5 0.5").unwrap();
-    let f_comma =
-        ColorFormula::parse("Gamma RGB 2.0, Saturation 0.0, Sigmoidal RGB 5 0.5").unwrap();
+    let f_space = "Gamma RGB 2.0 Saturation 0.0 Sigmoidal RGB 5 0.5"
+        .parse::<ColorFormula>()
+        .unwrap();
+    let f_comma = "Gamma RGB 2.0, Saturation 0.0, Sigmoidal RGB 5 0.5"
+        .parse::<ColorFormula>()
+        .unwrap();
     assert_eq!(f_space, f_comma);
     assert_eq!(f_space.apply([200, 100, 50]), f_comma.apply([200, 100, 50]));
 
     // Ordering: Saturation 0.0 -> Gamma R 2.0 must produce R != G (unlike Gamma first then Saturation 0.0)
-    let sat_then_gamma = ColorFormula::parse("Saturation 0.0 Gamma R 2.0").unwrap();
+    let sat_then_gamma = "Saturation 0.0 Gamma R 2.0"
+        .parse::<ColorFormula>()
+        .unwrap();
     let [r1, g1, b1] = sat_then_gamma.apply([200, 100, 50]);
     assert!(
         r1 > g1 && g1 == b1,
@@ -18,12 +23,12 @@ fn space_separated_and_ordered_saturation_and_channel_validation() {
     );
 
     // Negative sigmoidal contrast is valid (reduces contrast)
-    assert!(ColorFormula::parse("Sigmoidal RGB -5 0.5").is_ok());
+    assert!("Sigmoidal RGB -5 0.5".parse::<ColorFormula>().is_ok());
 }
 
 #[test]
 fn errors_carry_a_kind() {
-    let kind = |s: &str| ColorFormula::parse(s).unwrap_err().kind();
+    let kind = |s: &str| s.parse::<ColorFormula>().unwrap_err().kind();
     assert_eq!(kind("Gamma XYZ 1.5"), ColorFormulaErrorKind::BadArgument);
     assert_eq!(kind("Gamma RGB"), ColorFormulaErrorKind::BadArgument);
     assert_eq!(kind("Gamma RGB x"), ColorFormulaErrorKind::BadArgument);
@@ -37,26 +42,27 @@ fn errors_carry_a_kind() {
     let stages = "Saturation 1 ".repeat(ColorFormula::MAX_STAGES + 1);
     assert_eq!(kind(&stages), ColorFormulaErrorKind::TooManyStages);
     let stages = "Saturation 1 ".repeat(ColorFormula::MAX_STAGES);
-    assert!(ColorFormula::parse(&stages).is_ok());
+    assert!(stages.parse::<ColorFormula>().is_ok());
 }
 
 #[test]
 fn single_pass_shapes() {
-    let identity = ColorFormula::parse("").unwrap();
+    let identity = "".parse::<ColorFormula>().unwrap();
     let pass = identity.as_single_pass().unwrap();
     assert!(pass.luts.is_none() && pass.saturation.is_none());
     assert_eq!(identity.apply([1, 2, 3]), [1, 2, 3]);
 
-    let f = ColorFormula::parse("Gamma R 2 Saturation 1.5").unwrap();
+    let f = "Gamma R 2 Saturation 1.5".parse::<ColorFormula>().unwrap();
     let pass = f.as_single_pass().unwrap();
     let [r, g, _] = pass.luts.unwrap();
-    let gamma_only = ColorFormula::parse("Gamma R 2").unwrap();
+    let gamma_only = "Gamma R 2".parse::<ColorFormula>().unwrap();
     assert_eq!(r[64], gamma_only.apply([64, 0, 0])[0]);
     assert_eq!(g[64], 64);
     assert_eq!(pass.saturation, Some(1.5));
 
     assert!(
-        ColorFormula::parse("Saturation 1.5 Gamma R 2")
+        "Saturation 1.5 Gamma R 2"
+            .parse::<ColorFormula>()
             .unwrap()
             .as_single_pass()
             .is_none()
@@ -72,7 +78,7 @@ fn typed_buffers_match_per_pixel_apply() {
         "Gamma RGB 1.5 Sigmoidal RGB 10 0.35 Saturation 1.2",
         "Gamma G 1.2 Saturation 1.3 Sigmoidal RB 8 0.4",
     ] {
-        let f = ColorFormula::parse(text).unwrap();
+        let f = text.parse::<ColorFormula>().unwrap();
         let mut bytes: Vec<u8> = (0..=255u8).cycle().step_by(7).take(4 * 50).collect();
         // Some transparent pixels.
         bytes[3] = 0;
@@ -104,11 +110,13 @@ fn typed_buffers_match_per_pixel_apply() {
 
 #[test]
 fn single_pass_declines_saturation_that_overflows_f32() {
-    let f = ColorFormula::parse("Saturation 1e40").unwrap();
+    let f = "Saturation 1e40".parse::<ColorFormula>().unwrap();
     assert!(f.as_single_pass().is_none());
-    let f = ColorFormula::parse("Gamma RGB 1.5 Saturation 1e40").unwrap();
+    let f = "Gamma RGB 1.5 Saturation 1e40"
+        .parse::<ColorFormula>()
+        .unwrap();
     assert!(f.as_single_pass().is_none());
-    let f = ColorFormula::parse("Saturation 1.5").unwrap();
+    let f = "Saturation 1.5".parse::<ColorFormula>().unwrap();
     assert_eq!(f.as_single_pass().unwrap().saturation, Some(1.5));
 }
 
@@ -123,9 +131,9 @@ fn from_str_default_and_programmatic_constructors_match_parse() {
         .parse()
         .unwrap();
     assert!(!parsed.is_identity());
-    let built = ColorFormula::gamma([true, true, true], 1.5)
+    let built = ColorFormula::gamma(Channels::RGB, 1.5)
         .unwrap()
-        .then(ColorFormula::sigmoidal([true, false, false], 10.0, 0.35).unwrap())
+        .then(ColorFormula::sigmoidal(Channels::R, 10.0, 0.35).unwrap())
         .unwrap()
         .then(ColorFormula::saturation(1.2).unwrap())
         .unwrap();
@@ -133,20 +141,24 @@ fn from_str_default_and_programmatic_constructors_match_parse() {
     assert!(built.as_single_pass().is_some());
 
     // No-op / empty channels produce identity.
-    assert!(ColorFormula::gamma([false; 3], 1.5).unwrap().is_identity());
     assert!(
-        ColorFormula::sigmoidal([true; 3], 0.0, 0.5)
+        ColorFormula::gamma(Channels::NONE, 1.5)
+            .unwrap()
+            .is_identity()
+    );
+    assert!(
+        ColorFormula::sigmoidal(Channels::RGB, 0.0, 0.5)
             .unwrap()
             .is_identity()
     );
 
     // Invalid programmatic arguments return BadArgument.
     assert_eq!(
-        ColorFormula::gamma([true; 3], 0.0).unwrap_err().kind(),
+        ColorFormula::gamma(Channels::RGB, 0.0).unwrap_err().kind(),
         ColorFormulaErrorKind::BadArgument
     );
     assert_eq!(
-        ColorFormula::sigmoidal([true; 3], 5.0, 1.5)
+        ColorFormula::sigmoidal(Channels::RGB, 5.0, 1.5)
             .unwrap_err()
             .kind(),
         ColorFormulaErrorKind::BadArgument
@@ -163,7 +175,7 @@ fn from_str_default_and_programmatic_constructors_match_parse() {
     );
     assert_eq!(
         ColorFormula::saturation(-1.0).unwrap(),
-        ColorFormula::parse("Saturation -1").unwrap()
+        "Saturation -1".parse::<ColorFormula>().unwrap()
     );
 
     // Stage limit enforced on `then`.
@@ -182,7 +194,7 @@ fn from_str_default_and_programmatic_constructors_match_parse() {
 #[test]
 fn negative_sigmoidal_extreme_contrast_matches_color_operations_endpoints() {
     for contrast in [-80.0, -100.0, -1000.0] {
-        let f = ColorFormula::sigmoidal([true; 3], contrast, 0.5).unwrap();
+        let f = ColorFormula::sigmoidal(Channels::RGB, contrast, 0.5).unwrap();
         assert_eq!(f.apply([0, 0, 0]), [0, 0, 0], "contrast={contrast} at 0");
         assert_eq!(
             f.apply([255, 255, 255]),
@@ -201,7 +213,7 @@ fn negative_sigmoidal_extreme_contrast_matches_color_operations_endpoints() {
 
     // Moderate negative contrast keeps finite endpoint 255 -> 255.
     for contrast in [-5.0, -20.0, -50.0] {
-        let f = ColorFormula::sigmoidal([true; 3], contrast, 0.5).unwrap();
+        let f = ColorFormula::sigmoidal(Channels::RGB, contrast, 0.5).unwrap();
         assert_eq!(
             f.apply([255, 255, 255]),
             [255, 255, 255],
@@ -225,14 +237,14 @@ fn channels_compose_and_convert() {
 }
 
 #[test]
-fn channels_and_arrays_are_interchangeable_in_builders() {
+fn named_channels_match_combinations() {
     assert_eq!(
         ColorFormula::gamma(Channels::RGB, 1.5).unwrap(),
-        ColorFormula::gamma([true; 3], 1.5).unwrap()
+        ColorFormula::gamma(Channels::RG | Channels::GB, 1.5).unwrap()
     );
     assert_eq!(
         ColorFormula::sigmoidal(Channels::R | Channels::B, 5.0, 0.5).unwrap(),
-        ColorFormula::sigmoidal([true, false, true], 5.0, 0.5).unwrap()
+        ColorFormula::sigmoidal(Channels::RB, 5.0, 0.5).unwrap()
     );
     assert!(
         ColorFormula::gamma(Channels::NONE, 1.5)
@@ -270,7 +282,7 @@ fn negative_saturation_and_sigmoidal_bias_epsilon_match_color_operations_65() {
     ];
 
     for &(formula, expected) in cases {
-        let f = ColorFormula::parse(formula).unwrap();
+        let f = formula.parse::<ColorFormula>().unwrap();
         for (&px, &want) in pixels.iter().zip(&expected) {
             assert_eq!(f.apply(px), want, "{formula} on {px:?}");
         }
@@ -279,11 +291,13 @@ fn negative_saturation_and_sigmoidal_bias_epsilon_match_color_operations_65() {
     // Programmatic constructors accept the same bounds and reject beyond epsilon.
     assert_eq!(
         ColorFormula::sigmoidal(Channels::RGB, 10.0, -1e-17).unwrap(),
-        ColorFormula::parse("sigmoidal RGB 10 -1e-17").unwrap()
+        "sigmoidal RGB 10 -1e-17".parse::<ColorFormula>().unwrap()
     );
     assert_eq!(
         ColorFormula::sigmoidal(Channels::RGB, 10.0, 1.0 + f64::EPSILON).unwrap(),
-        ColorFormula::parse("sigmoidal RGB 10 1.0000000000000002").unwrap()
+        "sigmoidal RGB 10 1.0000000000000002"
+            .parse::<ColorFormula>()
+            .unwrap()
     );
     for bad_bias in [-1e-15, 1.0 + 2.0 * f64::EPSILON] {
         assert_eq!(
@@ -294,7 +308,8 @@ fn negative_saturation_and_sigmoidal_bias_epsilon_match_color_operations_65() {
             "bad_bias={bad_bias:e}"
         );
         assert_eq!(
-            ColorFormula::parse(&format!("sigmoidal RGB 10 {bad_bias:e}"))
+            format!("sigmoidal RGB 10 {bad_bias:e}")
+                .parse::<ColorFormula>()
                 .unwrap_err()
                 .kind(),
             ColorFormulaErrorKind::BadArgument,
@@ -305,7 +320,7 @@ fn negative_saturation_and_sigmoidal_bias_epsilon_match_color_operations_65() {
 
 #[test]
 fn comma_channel_selectors() {
-    let parse = |s: &str| ColorFormula::parse(s).unwrap();
+    let parse = |s: &str| s.parse::<ColorFormula>().unwrap();
     assert_eq!(parse("gamma r,g 2").apply([64; 3]), [127, 127, 64]);
     for (input, compact) in [
         ("gamma r,g 2", "gamma rg 2"),
@@ -345,7 +360,7 @@ fn invalid_comma_channel_selectors() {
         "sigmoidal r,4 10 0.5",
     ] {
         assert_eq!(
-            ColorFormula::parse(input).unwrap_err().kind(),
+            input.parse::<ColorFormula>().unwrap_err().kind(),
             ColorFormulaErrorKind::BadArgument,
             "{input}"
         );

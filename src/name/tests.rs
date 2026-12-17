@@ -43,7 +43,7 @@ fn display_from_str_round_trips_for_every_name() {
 #[cfg(feature = "catalog")]
 fn aliases_resolve_to_catalog_entries() {
     assert_eq!("grey".parse(), Ok(ColormapName::Gray));
-    assert_eq!(ColormapName::parse("grey"), Ok(ColormapName::Gray));
+    assert_eq!("grey".parse::<ColormapName>(), Ok(ColormapName::Gray));
     assert_eq!(ColormapName::Grey, ColormapName::Gray);
     assert_eq!("ndvi".parse(), Ok(ColormapName::Rdylgn));
     assert_eq!(ColormapName::Ndvi, ColormapName::Rdylgn);
@@ -71,11 +71,19 @@ fn unknown_names_are_typed_errors() {
 fn grayscale_is_the_identity_ramp_and_distinct_from_matplotlib_gray() {
     let lut = ColormapName::Grayscale.lut();
     for level in 0..=255u8 {
-        assert_eq!(lut.rgb()[usize::from(level)], [level; 3], "grey {level}");
-        assert_eq!(lut.rgba(level), [level, level, level, 255], "grey {level}");
+        assert_eq!(
+            lut.rgb_table()[usize::from(level)],
+            [level; 3],
+            "grey {level}"
+        );
+        assert_eq!(
+            lut.rgba_at(level),
+            [level, level, level, 255],
+            "grey {level}"
+        );
     }
     let gray = ColormapName::Gray.lut();
-    assert_eq!(gray.rgb()[33], [32; 3]);
+    assert_eq!(gray.rgb_table()[33], [32; 3]);
     assert_ne!(gray, lut);
 }
 
@@ -88,11 +96,11 @@ fn luts_are_static_and_named_correctly() {
     {
         let (fwd, rev) = (ColormapName::Viridis.lut(), ColormapName::ViridisR.lut());
         for i in 0..=255u8 {
-            assert_eq!(fwd.rgba(i), rev.rgba(255 - i));
+            assert_eq!(fwd.rgba_at(i), rev.rgba_at(255 - i));
         }
         // viridis starts dark purple and ends yellow.
-        assert_eq!(fwd.rgba(0), [68, 1, 84, 255]);
-        assert_eq!(fwd.rgba(255), [253, 231, 36, 255]);
+        assert_eq!(fwd.rgba_at(0), [68, 1, 84, 255]);
+        assert_eq!(fwd.rgba_at(255), [253, 231, 36, 255]);
     }
 }
 
@@ -111,7 +119,7 @@ fn lookup_buffer_fits_every_spelling_and_rejects_oversized_inputs() {
         "X".repeat(2 * 1024 * 1024),
     ] {
         assert_eq!(ColormapName::lookup(&input), None);
-        let err = ColormapName::parse(&input).unwrap_err();
+        let err = input.parse::<ColormapName>().unwrap_err();
         assert_eq!(err.kind(), ColormapErrorKind::UnknownName);
         assert!(err.to_string().len() < 256);
     }

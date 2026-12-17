@@ -13,7 +13,7 @@ rustc --edition=2024 --crate-type=cdylib --target "$target" -O -C strip=symbols 
 #[unsafe(no_mangle)]
 pub fn sample(index: usize, value: u8) -> u32 {
     let name = cmaps::ColormapName::ALL[index].as_str();
-    cmaps::ColormapName::parse(name).unwrap().lut().rgba_u32()[value as usize]
+    name.parse::<cmaps::ColormapName>().unwrap().lut().rgba_u32()[value as usize]
 }
 RS
 wasm-opt --all-features -O3 "$out/probe.wasm" -o "$out/opt.wasm"

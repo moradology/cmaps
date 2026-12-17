@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ...or a named colormap fed through an explicit rescale.
     let rescale = Rescale::new(0.0, 3000.0);
-    let [r, g, b, _] = lut.rgba(rescale.to_index(1500.0));
+    let [r, g, b, _] = lut.rgba_at(rescale.to_index(1500.0));
     println!("viridis(1500 m) = #{r:02x}{g:02x}{b:02x}");
     Ok(())
 }

@@ -233,8 +233,8 @@ fn size_and_entry_limits_are_typed() {
 fn a_byte_keyed_document_is_a_byte_lut() {
     let cmap = parse(r##"{"0":"#000","255":"#fff"}"##, JsonKind::Discrete);
     let lut = cmap.as_byte_lut().expect("keys within 0..=255");
-    assert_eq!(lut.rgba(255), [255; 4]);
-    assert_eq!(lut.rgba(128), [0; 4]);
+    assert_eq!(lut.rgba_at(255), [255; 4]);
+    assert_eq!(lut.rgba_at(128), [0; 4]);
     assert!(
         parse(r##"{"256":"#fff"}"##, JsonKind::Discrete)
             .as_byte_lut()

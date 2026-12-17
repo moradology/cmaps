@@ -33,7 +33,7 @@ fn discrete_routes_byte_keys_to_the_dense_table_and_others_to_sparse() {
     let ColormapView::Discrete { dense, sparse } = cmap.view() else {
         panic!("discrete view")
     };
-    assert_eq!(dense.rgba(5), [10, 11, 12, 255]);
+    assert_eq!(dense.rgba_at(5), [10, 11, 12, 255]);
     assert_eq!(sparse.len(), 2);
     let mut entries = sparse.into_iter().collect::<Vec<_>>();
     entries.sort_unstable();
@@ -49,7 +49,7 @@ fn discrete_routes_byte_keys_to_the_dense_table_and_others_to_sparse() {
     let bytes = CustomColormap::discrete([(0, BLACK), (255, WHITE)]).unwrap();
     let lut = bytes.as_byte_lut().unwrap();
     assert_eq!(
-        (lut.rgba(0), lut.rgba(255), lut.rgba(1)),
+        (lut.rgba_at(0), lut.rgba_at(255), lut.rgba_at(1)),
         (BLACK, WHITE, [0; 4])
     );
 }
@@ -326,7 +326,7 @@ fn rescale_maps_onto_bytes_in_f64() {
 fn colormap_space_parses_and_displays() {
     for space in [ColormapSpace::Srgb, ColormapSpace::Oklab] {
         assert_eq!(space.to_string().parse(), Ok(space));
-        assert_eq!(ColormapSpace::parse(space.as_str()), Ok(space));
+        assert_eq!(space.as_str().parse::<ColormapSpace>(), Ok(space));
         assert_eq!(space.as_ref(), space.as_str());
     }
     assert_eq!(" OKLab ".parse(), Ok(ColormapSpace::Oklab));
@@ -412,12 +412,19 @@ fn color_at_rescaled_and_batch_apply_match_scalar_lookups() {
             assert_eq!(got, cmap.color_at(f64::from(v)), "apply_f32({v})");
         }
 
+        let collapsed = Rescale::new(1.0, 1.0);
+        let mut missing = [[255; 4]];
+        cmap.apply_f32_rescaled(&[f32::NAN], collapsed, &mut missing);
+        assert_eq!(missing, [[0; 4]]);
+        assert_eq!(cmap.color_at_rescaled(f64::NAN, collapsed), [0; 4]);
+
         let mut out_rescaled = vec![[0u8; 4]; values.len()];
         cmap.apply_f32_rescaled(&values, rescale, &mut out_rescaled);
         for (&v, &got) in values.iter().zip(&out_rescaled) {
             let expected = cmap.color_at_rescaled(f64::from(v), rescale);
             assert_eq!(got, expected, "apply_f32_rescaled({v})");
             let via_scalar = match cmap.view() {
+                _ if v.is_nan() => [0; 4],
                 ColormapView::Discrete { .. } => {
                     cmap.color_at(f64::from(rescale.to_index(f64::from(v))))
                 }
@@ -716,12 +723,13 @@ fn interval_bounds_must_be_strictly_increasing() {
 #[test]
 fn float32_rescale_endpoints_and_fallbacks() {
     let lut = ColormapLut::from_fn(|i| [i, i, i, 255]);
-    let map = CustomColormap::discrete((0..=255u8).map(|i| (i64::from(i), lut.rgba(i)))).unwrap();
+    let map =
+        CustomColormap::discrete((0..=255u8).map(|i| (i64::from(i), lut.rgba_at(i)))).unwrap();
     let check = |lo, hi, pixels: &[f32], indices: &[u8]| {
         let scale = Rescale::new(lo, hi);
-        let expected: Vec<_> = indices.iter().map(|&i| lut.rgba(i)).collect();
+        let expected: Vec<_> = indices.iter().map(|&i| lut.rgba_at(i)).collect();
         let mut out = vec![[0; 4]; pixels.len()];
-        lut.apply_f32(pixels, scale, [0; 4], &mut out);
+        lut.apply_f32(pixels, scale, out.as_flattened_mut());
         assert_eq!(out, expected, "LUT {lo}..{hi}");
         out.fill([0; 4]);
         map.apply_f32_rescaled(pixels, scale, &mut out);
@@ -743,10 +751,10 @@ fn float32_rescale_endpoints_and_fallbacks() {
     assert_eq!(scale.to_index(f64::from(0.7f32)), 254);
     let pixels = [f32::NAN, f32::NEG_INFINITY, f32::INFINITY];
     let mut out = [[0; 4]; 3];
-    lut.apply_f32(&pixels, scale, [42; 4], &mut out);
-    assert_eq!(out, [[42; 4]; 3]);
+    lut.apply_f32(&pixels, scale, out.as_flattened_mut());
+    assert_eq!(out, [[0; 4]; 3]);
     map.apply_f32_rescaled(&pixels, scale, &mut out);
-    assert_eq!(out, [BLACK, BLACK, WHITE]);
+    assert_eq!(out, [[0; 4], BLACK, WHITE]);
 }
 
 #[test]

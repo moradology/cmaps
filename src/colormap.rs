@@ -439,15 +439,18 @@ impl CustomColormap {
         }
     }
 
-    /// Look up `v` after rescaling it into `0..=255` with `rescale`.
+    /// Look up `v` after rescaling it into `0..=255`. NaN always returns transparent black.
     ///
     /// * Discrete: indexes the dense `0..=255` table directly with `rescale.to_index(v)`
     ///   (matching rio-tiler's `uint8` truncation without a `u8 -> f64 -> i64 -> u8` round-trip).
     /// * Linear / Intervals: evaluates [`Self::color_at`] at `rescale.to_byte(v)`.
     #[inline]
     pub fn color_at_rescaled(&self, v: f64, rescale: Rescale) -> [u8; 4] {
+        if v.is_nan() {
+            return [0; 4];
+        }
         match &self.repr {
-            Repr::Discrete { dense, .. } => dense.rgba(rescale.to_index(v)),
+            Repr::Discrete { dense, .. } => dense.rgba_at(rescale.to_index(v)),
             Repr::Linear { stops, interp } => lerp_stops(stops, interp, rescale.to_byte(v)),
             Repr::Intervals(spans) => spans.lookup(rescale.to_byte(v)),
         }
@@ -513,6 +516,7 @@ impl CustomColormap {
     /// Apply this colormap with `rescale` to a slice of `f32` values into `dst`, hoisting
     /// representation dispatch outside the pixel loop.
     ///
+    /// NaN pixels become transparent black, even for a degenerate range.
     /// Pixels equal to a finite, distinct pair of bounds rounded to `f32` map exactly
     /// to their respective endpoints. All other values use double precision as in
     /// [`Self::color_at_rescaled`].
@@ -532,7 +536,11 @@ impl CustomColormap {
             Repr::Discrete { dense, .. } => {
                 let table = dense.rgba_u32();
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = table[usize::from(rescale.to_index_f32(v))].to_le_bytes();
+                    *out = if v.is_nan() {
+                        [0; 4]
+                    } else {
+                        table[usize::from(rescale.to_index_f32(v))].to_le_bytes()
+                    };
                 }
             }
             Repr::Linear {
@@ -596,7 +604,7 @@ const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 #[inline]
 fn discrete_get(dense: &ColormapLut, sparse: &HashMap<i64, [u8; 4]>, key: i64) -> [u8; 4] {
     match u8::try_from(key) {
-        Ok(byte) => dense.rgba(byte),
+        Ok(byte) => dense.rgba_at(byte),
         Err(_) => sparse.get(&key).copied().unwrap_or([0; 4]),
     }
 }
@@ -772,6 +780,9 @@ impl Rescale {
     // If rounding collapses the range or overflows, retain the original bounds.
     #[inline]
     fn to_byte_f32(self, v: f32) -> f64 {
+        if v.is_nan() {
+            return f64::NAN;
+        }
         let (min, max) = (self.min as f32, self.max as f32);
         if min.is_finite() && max.is_finite() && min != max {
             if v == min {
@@ -790,7 +801,8 @@ impl Rescale {
     }
 
     /// [`Self::to_byte`] truncated to a byte, as rio-tiler casts a rescaled array to `uint8`
-    /// (`NaN` gives `0`). Use it to index a [`ColormapLut`] or a discrete [`CustomColormap`].
+    /// (`NaN` gives index `0`, which may be opaque). [`ColormapLut::apply_f32`] and
+    /// [`CustomColormap::apply_f32_rescaled`] handle NaN separately as transparent black.
     #[inline]
     pub fn to_index(&self, v: f64) -> u8 {
         self.to_byte(v) as u8
@@ -816,12 +828,6 @@ impl ColormapSpace {
             Self::Srgb => "srgb",
             Self::Oklab => "oklab",
         }
-    }
-
-    /// Parse a colormap space name (convenience wrapper over [`std::str::FromStr`]).
-    #[inline]
-    pub fn parse(s: &str) -> Result<Self, ColormapError> {
-        s.parse()
     }
 }
 
