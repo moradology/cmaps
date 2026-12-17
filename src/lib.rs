@@ -28,6 +28,32 @@
 //! # }
 //! ```
 //!
+//! # Streaming and GPU rendering
+//!
+//! With the default `catalog` feature, borrow the palette once before processing a tile.
+//! The first access decodes the requested ramp into static storage without heap allocation.
+//! Both views share those bytes. This cache is independent of `ColormapName::lut()`,
+//! so using both paths can decode a ramp twice.
+//!
+//! ```
+//! # #[cfg(feature = "catalog")] {
+//! use cmaps::ColormapName;
+//!
+//! let table: &'static [[u8; 4]; 256] = ColormapName::static_rgba_by_name("viridis").unwrap();
+//! let bytes: &'static [u8; 1024] = ColormapName::Viridis.static_rgba_bytes();
+//! let index = 128_u8;
+//! assert_eq!(table[usize::from(index)], bytes[512..516]);
+//! # }
+//! ```
+//!
+//! For a fused SIMD pipeline, hoist `name.static_rgba_table()` outside the loop and
+//! index it with each rescaled byte. For WebGL, upload `bytes` as a 256 × 1 RGBA8
+//! texture with nearest filtering to emulate a 1D lookup. The Rust view needs no
+//! staging copy. The graphics API may still copy during upload.
+//!
+//! The engine handles rescaling, nodata and pixel output in its kernel or shader.
+//! Skip the CPU `apply_*` methods when the engine already performs those steps.
+//!
 //! # `ColormapName::Grayscale` vs `ColormapName::Gray`
 //!
 //! With the full catalog enabled:

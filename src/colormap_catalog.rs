@@ -15,7 +15,7 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    fn decode(&self) -> ColormapLut {
+    fn decode_rgb(&self) -> [[u8; 3]; 256] {
         // Opaque RGB, three planes of wrapping deltas. Decode directly into
         // the requested orientation without initializing the other LUT.
         let mut rgb = [[0; 3]; 256];
@@ -48,7 +48,7 @@ impl Table {
             }
             pos += 1;
         }
-        ColormapLut::from_rgb(&rgb)
+        rgb
     }
 }
 
@@ -57,7 +57,16 @@ static SLOTS: [OnceLock<Box<ColormapLut>>; CATALOG_LEN] = [const { OnceLock::new
 #[inline]
 pub(crate) fn catalog_lut(index: usize) -> &'static ColormapLut {
     let table = &TABLES[index];
-    SLOTS[usize::from(table.slot)].get_or_init(|| Box::new(table.decode()))
+    SLOTS[usize::from(table.slot)]
+        .get_or_init(|| Box::new(ColormapLut::from_rgb(&table.decode_rgb())))
+}
+
+// Keep this cache independent of the boxed CPU LUTs so texture-only users
+// need neither packed words nor a heap allocation, even on the first lookup.
+pub(crate) fn catalog_rgba(index: usize) -> &'static [[u8; 4]; 256] {
+    static RGBA: [OnceLock<[[u8; 4]; 256]>; CATALOG_LEN] = [const { OnceLock::new() }; CATALOG_LEN];
+    let table = &TABLES[index];
+    RGBA[usize::from(table.slot)].get_or_init(|| table.decode_rgb().map(|[r, g, b]| [r, g, b, 255]))
 }
 
 #[cfg(all(test, feature = "catalog"))]

@@ -124,3 +124,25 @@ fn lookup_buffer_fits_every_spelling_and_rejects_oversized_inputs() {
         assert!(err.to_string().len() < 256);
     }
 }
+
+#[test]
+fn static_rgba_views_share_storage_and_match_cpu_luts() {
+    for &name in ColormapName::ALL {
+        let table: &'static [[u8; 4]; 256] = name.static_rgba_table();
+        let bytes: &'static [u8; 1024] = name.static_rgba_bytes();
+        let named = ColormapName::static_rgba_by_name(name.as_str()).unwrap();
+        assert!(std::ptr::eq(table, named));
+        assert_eq!(bytes.as_ptr(), table[0].as_ptr());
+        assert_eq!(bytes.len(), 1024);
+        assert_eq!(table, name.lut().rgba_table(), "{name}");
+        for (pixel, chunk) in table.iter().zip(bytes.chunks_exact(4)) {
+            assert_eq!(pixel, chunk);
+        }
+    }
+    assert!(ColormapName::static_rgba_by_name("unknown").is_none());
+    #[cfg(feature = "core")]
+    assert!(std::ptr::eq(
+        ColormapName::static_rgba_by_name(" GrEy ").unwrap(),
+        ColormapName::Gray.static_rgba_table()
+    ));
+}

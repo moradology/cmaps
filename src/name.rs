@@ -135,6 +135,33 @@ impl ColormapName {
         }
     }
 
+    /// Borrow 256 RGBA8 entries without heap allocation. The first lookup
+    /// decodes into static storage, independently of the CPU [`Self::lut`] cache.
+    pub fn static_rgba_table(self) -> &'static [[u8; 4]; 256] {
+        match self {
+            Self::Grayscale => {
+                static TABLE: OnceLock<[[u8; 4]; 256]> = OnceLock::new();
+                TABLE.get_or_init(|| identity_grayscale_rgb().map(|[r, g, b]| [r, g, b, 255]))
+            }
+            other => crate::colormap_catalog::catalog_rgba(other as usize - 1),
+        }
+    }
+
+    /// The same storage as [`Self::static_rgba_table`], in RGBA byte order.
+    #[inline]
+    pub fn static_rgba_bytes(self) -> &'static [u8; 1024] {
+        self.static_rgba_table()
+            .as_flattened()
+            .try_into()
+            .expect("256 RGBA8 entries")
+    }
+
+    /// Borrow a static RGBA8 table by name or alias, ignoring case and
+    /// surrounding whitespace. Unknown names return `None` without allocating.
+    pub fn static_rgba_by_name(name: &str) -> Option<&'static [[u8; 4]; 256]> {
+        Self::lookup(name.trim()).map(Self::static_rgba_table)
+    }
+
     /// Case-insensitive lookup of an already-trimmed name or alias.
     fn lookup(name: &str) -> Option<Self> {
         let mut buf = [0; MAX_NAME_LEN];
