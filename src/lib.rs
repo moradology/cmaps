@@ -6,11 +6,12 @@
 //!   `ColormapName::lut()` allocates and caches each catalog LUT on first use.
 //!   `Grayscale` uses static storage.
 //! * [`ColormapLut`] — [`ColormapLut::rgba_table`] and [`ColormapLut::nodata_palette`] each
-//!   allocate and cache their result on first use. Pixel lookups via [`ColormapLut::rgba`]
+//!   allocate and cache their result on first use. Pixel lookups via [`ColormapLut::rgba_at`]
 //!   and [`ColormapLut::rgb_at`] never allocate.
 //! * [`CustomColormap`] — discrete, linear and interval colormaps, built in code or (with the
 //!   `json` feature) from TiTiler-style JSON. [`Rescale`] maps values into `0..=255`.
 //! * [`ColorFormula`] — `Gamma`, `Sigmoidal` and `Saturation` operations compiled into LUTs.
+//! * [`Colormap2dName`] — four bivariate presets backed by 256 × 256 [`Lut2d`] tables.
 //! * [`oklab`] — OKLab conversion, blending and relighting.
 //!
 //! ```
@@ -18,10 +19,10 @@
 //! use cmaps::{ColorFormula, ColormapName};
 //!
 //! let lut = "viridis".parse::<ColormapName>().unwrap().lut();
-//! let rgb = lut.rgb()[128];
-//! assert_eq!(rgb, lut.rgba(128)[..3]);
+//! let rgb = lut.rgb_at(128);
+//! assert_eq!(rgb, lut.rgba_at(128)[..3]);
 //!
-//! let f = ColorFormula::parse("Gamma RGB 1.5 Sigmoidal RGB 10 0.35").unwrap();
+//! let f = "Gamma RGB 1.5 Sigmoidal RGB 10 0.35".parse::<ColorFormula>().unwrap();
 //! let graded = f.apply(rgb);
 //! # let _ = graded;
 //! # }
@@ -56,7 +57,7 @@
 #![warn(missing_docs, missing_debug_implementations, unreachable_pub)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-pub mod bivariate;
+mod bivariate;
 mod color_formula;
 mod colormap;
 #[cfg(any(
@@ -78,7 +79,7 @@ mod name;
 pub mod oklab;
 mod srgb;
 
-pub use bivariate::{Colormap2d, Colormap2dName, Lut2d};
+pub use bivariate::{Colormap2dName, Lut2d};
 pub use color_formula::{Channels, ColorFormula, SinglePass, Transparent};
 #[cfg(feature = "json")]
 #[cfg_attr(docsrs, doc(cfg(feature = "json")))]

@@ -15,9 +15,6 @@ pub struct Lut2d {
     rgba: Box<[[u8; 4]]>,
 }
 
-/// A 2D colormap is its baked table.
-pub type Colormap2d = Lut2d;
-
 impl Lut2d {
     /// Bake a table from four opaque corners `[x0y0, x1y0, x0y1, x1y1]`, bilinear in OKLab.
     pub fn from_corners(corners: [[u8; 3]; 4]) -> Self {
@@ -168,7 +165,7 @@ impl FromStr for Colormap2dName {
         }
         let key = trimmed.to_ascii_lowercase().replace('-', "_");
         Ok(match key.as_str() {
-            "joshua_stevens" | "joshuastevens" | "stevens" | "joshua_tree" => Self::JoshuaStevens,
+            "joshua_stevens" | "joshuastevens" | "stevens" => Self::JoshuaStevens,
             "teal_magenta" | "tealmagenta" | "stevens_pinkgreen" => Self::TealMagenta,
             "blue_orange" | "blueorange" | "stevens_bluegold" => Self::BlueOrange,
             "purple_green" | "purplegreen" => Self::PurpleGreen,
@@ -207,6 +204,7 @@ mod tests {
             assert_eq!(lut.lookup(f32::NAN, 0.5), [0; 4]);
             assert_eq!(lut.lookup(0.5, f32::INFINITY), [0; 4]);
         }
+        assert!("joshua_tree".parse::<Colormap2dName>().is_err());
         assert!("nope".parse::<Colormap2dName>().is_err());
     }
 
@@ -227,6 +225,12 @@ mod tests {
 
     #[test]
     fn colormap2d_from_str_truncates_oversized_error_messages() {
+        let prefix = "🌲".repeat(64);
+        let msg = format!("{prefix}尾")
+            .parse::<Colormap2dName>()
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains(&prefix) && !msg.contains('尾'));
         let err = "x".repeat(10_000).parse::<Colormap2dName>().unwrap_err();
         assert_eq!(err.kind(), ColormapErrorKind::UnknownName);
         assert!(

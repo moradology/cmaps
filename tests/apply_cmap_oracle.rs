@@ -58,8 +58,8 @@ fn every_named_colormap_matches_apply_cmap_on_all_256_indices() {
         assert_eq!(want.len(), 256);
         let lut = name.lut();
         for (i, want) in want.iter().enumerate() {
-            assert_eq!(lut.rgba(i as u8), *want, "{name} index {i}");
-            assert_eq!(lut.rgb()[i], want[..3], "{name} rgb {i}");
+            assert_eq!(lut.rgba_at(i as u8), *want, "{name} index {i}");
+            assert_eq!(lut.rgb_table()[i], want[..3], "{name} rgb {i}");
         }
     }
 }
@@ -192,7 +192,9 @@ fn oklab_extreme_finite_chroma_preserves_hue_37() {
 /// `color-operations 0.4.0` + NumPy (`0`).
 #[test]
 fn color_formula_sigmoidal_negative_80_endpoint_parity_46() {
-    let formula = cmaps::ColorFormula::parse("sigmoidal rgb -80 0.5").unwrap();
+    let formula = "sigmoidal rgb -80 0.5"
+        .parse::<cmaps::ColorFormula>()
+        .unwrap();
     let got = formula.apply([255, 255, 255]);
     assert_eq!(
         got,

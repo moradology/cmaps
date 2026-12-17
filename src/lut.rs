@@ -17,9 +17,9 @@ use crate::{ColorFormula, Rescale, Transparent};
 /// let mut table = [[0u8; 3]; 256];
 /// table[7] = [1, 2, 3];
 /// let lut = ColormapLut::from_rgb(&table);
-/// assert_eq!(lut.rgba(7), [1, 2, 3, 255]);
+/// assert_eq!(lut.rgba_at(7), [1, 2, 3, 255]);
 /// assert_eq!(lut.rgb_at(7), [1, 2, 3]);
-/// assert_eq!(lut.rgb()[7], [1, 2, 3]);
+/// assert_eq!(lut.rgb_table()[7], [1, 2, 3]);
 /// assert_eq!(lut.rgba_table()[7], [1, 2, 3, 255]);
 /// assert_eq!(lut.rgba_u32()[7], u32::from_le_bytes([1, 2, 3, 255]));
 /// ```
@@ -64,8 +64,8 @@ impl std::hash::Hash for ColormapLut {
 impl std::fmt::Debug for ColormapLut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ColormapLut")
-            .field("first", &self.rgba(0))
-            .field("last", &self.rgba(255))
+            .field("first", &self.rgba_at(0))
+            .field("last", &self.rgba_at(255))
             .finish_non_exhaustive()
     }
 }
@@ -88,7 +88,7 @@ impl ColormapLut {
     /// ```
     /// use cmaps::ColormapLut;
     /// let lut = ColormapLut::from_fn(|i| [i, 255 - i, 0, 255]);
-    /// assert_eq!(lut.rgba(10), [10, 245, 0, 255]);
+    /// assert_eq!(lut.rgba_at(10), [10, 245, 0, 255]);
     /// ```
     pub fn from_fn(mut f: impl FnMut(u8) -> [u8; 4]) -> Self {
         let mut table = [[0u8; 4]; 256];
@@ -114,7 +114,7 @@ impl ColormapLut {
     /// use cmaps::ColormapLut;
     /// let lut = ColormapLut::from_rgb(&[[10, 20, 30]; 256]);
     /// let inv = lut.map(|[r, g, b, a]| [255 - r, 255 - g, 255 - b, a]);
-    /// assert_eq!(inv.rgba(0), [245, 235, 225, 255]);
+    /// assert_eq!(inv.rgba_at(0), [245, 235, 225, 255]);
     /// ```
     pub fn map(&self, mut f: impl FnMut([u8; 4]) -> [u8; 4]) -> Self {
         Self::from_rgba(&self.rgba_u32.map(|p| f(p.to_le_bytes())))
@@ -128,7 +128,7 @@ impl ColormapLut {
     /// ```
     /// use cmaps::ColormapLut;
     /// let lut = ColormapLut::from_rgb(&std::array::from_fn(|i| [i as u8; 3]));
-    /// assert_eq!(lut.reversed().rgba(0), lut.rgba(255));
+    /// assert_eq!(lut.reversed().rgba_at(0), lut.rgba_at(255));
     /// assert_eq!(lut.reversed().reversed(), lut);
     /// ```
     pub fn reversed(&self) -> Self {
@@ -147,9 +147,9 @@ impl ColormapLut {
     /// let f: ColorFormula = "Gamma RGB 1.5".parse().unwrap();
     /// let lut = ColormapLut::from_rgb(&[[128, 64, 32]; 256]);
     /// let graded = lut.graded(&f);
-    /// let mut px = [lut.rgba(100)];
+    /// let mut px = [lut.rgba_at(100)];
     /// f.apply_rgba(&mut px, Transparent::Skip);
-    /// assert_eq!(graded.rgba(100), px[0]);
+    /// assert_eq!(graded.rgba_at(100), px[0]);
     /// ```
     pub fn graded(&self, formula: &ColorFormula) -> Self {
         let mut t = self.rgba_u32.map(u32::to_le_bytes);
@@ -173,13 +173,13 @@ impl ColormapLut {
 
     /// RGB8 entries (the first three bytes of each [`Self::rgba_u32`] entry).
     #[inline(always)]
-    pub fn rgb(&self) -> &[[u8; 3]; 256] {
+    pub fn rgb_table(&self) -> &[[u8; 3]; 256] {
         &self.rgb
     }
 
     /// The RGBA8 entry for byte `i`.
     #[inline(always)]
-    pub fn rgba(&self, i: u8) -> [u8; 4] {
+    pub fn rgba_at(&self, i: u8) -> [u8; 4] {
         self.rgba_u32[usize::from(i)].to_le_bytes()
     }
 
@@ -211,42 +211,33 @@ impl ColormapLut {
 
     /// Rescale each `f32` in `src` and map it to its RGBA8 colour in `dst`.
     ///
-    /// Non-finite values (`NaN`, `+Inf`, `-Inf`) are written as `nodata_rgba`; finite values
-    /// use double precision with exact endpoint mapping when the bounds remain finite
-    /// and distinct after rounding to `f32`. Performs no heap allocation.
+    /// Writes four consecutive RGBA bytes per pixel without allocating. Non-finite
+    /// values become transparent black. Finite values use double precision with exact
+    /// endpoint mapping when the bounds remain finite and distinct rounded to `f32`.
     ///
     /// ```
     /// use cmaps::{ColormapLut, Rescale};
     /// let lut = ColormapLut::from_fn(|i| [i, i, i, 255]);
-    /// let rescale = Rescale::new(0.0, 255.0);
-    /// let mut dst = [[0u8; 4]; 3];
-    /// lut.apply_f32(&[f32::NAN, 10.0, f32::INFINITY], rescale, [0; 4], &mut dst);
-    /// assert_eq!(dst, [[0; 4], [10, 10, 10, 255], [0; 4]]);
+    /// let mut dst = [0xff; 8];
+    /// lut.apply_f32(&[f32::NAN, 10.0], Rescale::new(0.0, 255.0), &mut dst);
+    /// assert_eq!(dst, [0, 0, 0, 0, 10, 10, 10, 255]);
     /// ```
     ///
     /// # Panics
     ///
-    /// Panics if `src.len() != dst.len()`.
+    /// Panics unless `dst.len() == 4 * src.len()`.
     #[inline]
-    pub fn apply_f32(
-        &self,
-        src: &[f32],
-        rescale: Rescale,
-        nodata_rgba: [u8; 4],
-        dst: &mut [[u8; 4]],
-    ) {
+    pub fn apply_f32(&self, src: &[f32], rescale: Rescale, dst: &mut [u8]) {
         assert_eq!(
-            src.len(),
+            4 * src.len(),
             dst.len(),
-            "src length ({}) must equal dst length ({})",
-            src.len(),
-            dst.len()
+            "four bytes per pixel must equal dst length"
         );
-        for (&v, out) in src.iter().zip(dst.iter_mut()) {
+        for (&v, out) in src.iter().zip(dst.as_chunks_mut::<4>().0) {
             *out = if v.is_finite() {
-                self.rgba(rescale.to_index_f32(v))
+                self.rgba_at(rescale.to_index_f32(v))
             } else {
-                nodata_rgba
+                [0; 4]
             };
         }
     }
@@ -356,7 +347,7 @@ mod tests {
     fn from_fn_builds_in_index_order() {
         let lut = ColormapLut::from_fn(|i| [i, 1, 2, 3]);
         for i in 0..=255u8 {
-            assert_eq!(lut.rgba(i), [i, 1, 2, 3]);
+            assert_eq!(lut.rgba_at(i), [i, 1, 2, 3]);
         }
     }
 
@@ -364,7 +355,7 @@ mod tests {
     fn apply_f32_nodata_and_finite() {
         let lut = ColormapLut::from_fn(|i| [i, 0, 0, 255]);
         let rs = Rescale::new(-1.0, 1.0);
-        let nd = [9, 8, 7, 0];
+        let nd = [0; 4];
         let src = [
             f32::NAN,
             f32::INFINITY,
@@ -377,10 +368,10 @@ mod tests {
             5.0,
         ];
         let mut dst = [[1u8; 4]; 9];
-        lut.apply_f32(&src, rs, nd, &mut dst);
+        lut.apply_f32(&src, rs, dst.as_flattened_mut());
         for (i, &v) in src.iter().enumerate() {
             let want = if v.is_finite() {
-                lut.rgba(rs.to_index(f64::from(v)))
+                lut.rgba_at(rs.to_index(f64::from(v)))
             } else {
                 nd
             };
@@ -395,7 +386,7 @@ mod tests {
     #[should_panic(expected = "must equal dst length")]
     fn apply_f32_length_mismatch_panics() {
         let lut = ColormapLut::from_fn(|_| [0; 4]);
-        lut.apply_f32(&[0.0], Rescale::new(0.0, 1.0), [0; 4], &mut []);
+        lut.apply_f32(&[0.0], Rescale::new(0.0, 1.0), &mut [0; 5]);
     }
 
     #[test]
@@ -422,9 +413,9 @@ mod tests {
         let lut = ColormapLut::from_rgba(&table);
         for i in 0..=255u8 {
             let [r, g, b, a] = table[usize::from(i)];
-            assert_eq!(lut.rgba(i), [r, g, b, a]);
+            assert_eq!(lut.rgba_at(i), [r, g, b, a]);
             assert_eq!(lut.rgba_table()[usize::from(i)], [r, g, b, a]);
-            assert_eq!(lut.rgb()[usize::from(i)], [r, g, b]);
+            assert_eq!(lut.rgb_table()[usize::from(i)], [r, g, b]);
             assert_eq!(lut.rgb_at(i), [r, g, b]);
         }
         let src: Vec<u8> = (0..=255u8).collect();
@@ -433,10 +424,10 @@ mod tests {
         lut.apply_u8_to_rgba(&src, &mut rgba_out);
         lut.apply_u8_to_rgb(&src, &mut rgb_out);
         assert_eq!(rgba_out.as_slice(), lut.rgba_table().as_slice());
-        assert_eq!(rgb_out.as_slice(), lut.rgb().as_slice());
+        assert_eq!(rgb_out.as_slice(), lut.rgb_table().as_slice());
         assert_eq!(
             lut.nodata_palette(),
-            &NodataPalette::from_rgb(lut.rgb()),
+            &NodataPalette::from_rgb(lut.rgb_table()),
             "palette is built from the RGB view"
         );
     }

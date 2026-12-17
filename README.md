@@ -22,13 +22,15 @@ use cmaps::{ColorFormula, ColormapName, ColormapSpace, CustomColormap, Rescale};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let elevation = [f32::NAN, 0.0, 1500.0, 3000.0];
-    let mut rgba = [[0u8; 4]; 4];
-    ColormapName::Viridis.lut().apply_f32(&elevation, Rescale::new(0.0, 3000.0), [0; 4], &mut rgba);
-    assert_eq!(rgba[0], [0; 4]); // NaN -> transparent nodata
+    let mut rgba = [0xff; 16];
+    ColormapName::Viridis.lut().apply_f32(&elevation, Rescale::new(0.0, 3000.0), &mut rgba);
+    assert_eq!(rgba[..4], [0; 4]); // NaN -> transparent nodata
+
     // Grading folded into the LUT: zero per-pixel cost, byte-identical output.
     let formula: ColorFormula = "Gamma RGB 1.5 Sigmoidal RGB 10 0.35".parse()?;
     let lut = ColormapName::Viridis.lut().reversed().graded(&formula);
-    assert_eq!(lut.rgba(0)[3], 255);
+    assert_eq!(lut.rgba_at(0)[3], 255);
+
     let ramp = CustomColormap::linear([(0.0, [0, 97, 71, 255]), (3000.0, [255; 4])], ColormapSpace::Oklab)?;
     assert_eq!(ramp.color_at(0.0), [0, 97, 71, 255]); // OKLab-blended ramp
     Ok(())
@@ -36,19 +38,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `cargo run --example quickstart` runs a similar program.
-
-## What it does
-
-- **Named colormaps (`ColormapName`, `catalog` feature):** the 211 `rio-tiler`/TiTiler
-  maps (plus `Grayscale`) as static 256-entry `ColormapLut`s, decoded once on demand.
-- **LUT algebra (`ColormapLut`):** `map`, `reversed`, `graded` and `from_fn` build new
-  tables; `apply_f32` and `apply_u8_to_rgba` render slices with explicit nodata.
-- **Custom colormaps (`CustomColormap`):** discrete, linear (sRGB or OKLab) and interval
-  maps, in code or from TiTiler JSON (`json` feature).
-- **Color formulas (`ColorFormula`):** `rio-color` operations, byte-identical to rio-tiler.
-- **Bivariate colormaps (`Colormap2dName`, `Lut2d`):** 256 × 256 OKLab tables, four presets.
-- **OKLab (`oklab`):** sRGB ↔ OKLab, `lerp_oklab_rgba`, `LightnessPlan`.
-- **Typed errors:** `ColormapError` and `ColorFormulaError`.
 
 ## Features and targets
 

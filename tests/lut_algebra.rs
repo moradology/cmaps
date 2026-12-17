@@ -15,7 +15,7 @@ fn formulas() -> Vec<(&'static str, ColorFormula)> {
         ("identity", "Gamma RGB 1.0"),
     ]
     .into_iter()
-    .map(|(n, s)| (n, ColorFormula::parse(s).unwrap()))
+    .map(|(n, s)| (n, s.parse::<ColorFormula>().unwrap()))
     .collect()
 }
 
@@ -84,9 +84,9 @@ fn graded_parity_with_transparent_and_semitransparent_entries() {
             );
             // alpha-0 entries are untouched, alpha never changes
             for i in 0..256 {
-                assert_eq!(g.rgba(i as u8)[3], lut.rgba(i as u8)[3]);
+                assert_eq!(g.rgba_at(i as u8)[3], lut.rgba_at(i as u8)[3]);
                 if i < 8 {
-                    assert_eq!(g.rgba(i as u8), lut.rgba(i as u8));
+                    assert_eq!(g.rgba_at(i as u8), lut.rgba_at(i as u8));
                 }
             }
         }
@@ -95,7 +95,7 @@ fn graded_parity_with_transparent_and_semitransparent_entries() {
 
 #[test]
 fn identity_formula_is_noop() {
-    let f = ColorFormula::parse("Gamma RGB 1.0").unwrap();
+    let f = "Gamma RGB 1.0".parse::<ColorFormula>().unwrap();
     for &name in ColormapName::ALL {
         assert_eq!(name.lut().graded(&f), *name.lut(), "{}", name.as_str());
     }
@@ -125,11 +125,11 @@ fn reversed_vs_builtin_r_colormaps() {
         let Some(base) = name.as_str().strip_suffix("_r") else {
             continue;
         };
-        let rev = ColormapName::parse(base).unwrap().lut().reversed();
+        let rev = base.parse::<ColormapName>().unwrap().lut().reversed();
         pairs += 1;
         let (mut n_diff, mut max_d) = (0, 0i32);
         for i in 0..=255u8 {
-            let (x, y) = (rev.rgba(i), name.lut().rgba(i));
+            let (x, y) = (rev.rgba_at(i), name.lut().rgba_at(i));
             let d = (0..4)
                 .map(|k| (i32::from(x[k]) - i32::from(y[k])).abs())
                 .max()
@@ -162,17 +162,19 @@ fn reversed_is_involution_and_preserves_alpha() {
     let r = lut.reversed();
     assert_eq!(r.reversed(), lut);
     for i in 0..=255u8 {
-        assert_eq!(r.rgba(i), lut.rgba(255 - i));
+        assert_eq!(r.rgba_at(i), lut.rgba_at(255 - i));
     }
-    assert_eq!(r.rgba(255)[3], 0);
+    assert_eq!(r.rgba_at(255)[3], 0);
     assert_eq!(r.rgb_at(3), lut.rgb_at(252));
 }
 
 #[test]
 fn chaining_reversed_graded_graded() {
     let (f1, f2) = (
-        ColorFormula::parse("Gamma RGB 1.5").unwrap(),
-        ColorFormula::parse("Sigmoidal RGB 6 0.4 Saturation 1.3").unwrap(),
+        "Gamma RGB 1.5".parse::<ColorFormula>().unwrap(),
+        "Sigmoidal RGB 6 0.4 Saturation 1.3"
+            .parse::<ColorFormula>()
+            .unwrap(),
     );
     let src = all_bytes();
     for &name in ColormapName::ALL {
@@ -206,7 +208,7 @@ fn map_visits_in_index_order_and_keeps_views_consistent() {
     });
     assert_eq!(seen, ColormapName::Viridis.lut().rgba_table().to_vec());
     for i in 0..=255u8 {
-        let [r, g, b, a] = lut.rgba(i);
+        let [r, g, b, a] = lut.rgba_at(i);
         assert_eq!(a, 7);
         assert_eq!(lut.rgb_at(i), [r, g, b]);
         assert_eq!(lut.rgba_table()[i as usize], [r, g, b, a]);

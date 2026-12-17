@@ -71,7 +71,7 @@ fuzz_target!(|input: Input| {
         Formula::Ops(ops) => render(ops),
         Formula::Raw(s) => s.clone(),
     };
-    let Ok(formula) = ColorFormula::parse(&text) else {
+    let Ok(formula) = text.parse::<ColorFormula>() else {
         return;
     };
 

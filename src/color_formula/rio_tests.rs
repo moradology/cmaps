@@ -50,7 +50,7 @@ fn every_byte_goes_where_rio_tiler_puts_it() {
     let cases = section(&rio, "lut:");
     assert_eq!(cases.len(), 9);
     for (formula, [r, g, b]) in cases {
-        let f = ColorFormula::parse(&formula).unwrap();
+        let f = formula.parse::<ColorFormula>().unwrap();
         for i in 0..=255u8 {
             let got = f.apply([i, i, i]);
             assert_eq!(
@@ -71,7 +71,7 @@ fn saturation_lands_where_rio_tiler_puts_it() {
     assert_eq!(cases.len(), 4);
     let levels: Vec<u8> = (0..16).map(|i| (i * 17) as u8).collect();
     for (formula, [r, g, b]) in cases {
-        let f = ColorFormula::parse(&formula).unwrap();
+        let f = formula.parse::<ColorFormula>().unwrap();
         let mut i = 0;
         for &red in &levels {
             for &green in &levels {
@@ -114,11 +114,11 @@ fn the_threshold_search_gives_the_exact_byte() {
 
 #[test]
 fn sigmoidal_rejects_out_of_range_bias_and_keeps_sub_epsilon_contrast_identity() {
-    assert!(ColorFormula::parse("Sigmoidal RGB 10 1.5").is_err());
-    assert!(ColorFormula::parse("Sigmoidal RGB 10 -0.1").is_err());
-    assert!(ColorFormula::parse("Sigmoidal RGB 1000 5").is_err());
+    assert!("Sigmoidal RGB 10 1.5".parse::<ColorFormula>().is_err());
+    assert!("Sigmoidal RGB 10 -0.1".parse::<ColorFormula>().is_err());
+    assert!("Sigmoidal RGB 1000 5".parse::<ColorFormula>().is_err());
     for expr in ["Sigmoidal RGB 1e-20 0.5", "Sigmoidal RGB -1e-20 0.5"] {
-        let f = ColorFormula::parse(expr).unwrap();
+        let f = expr.parse::<ColorFormula>().unwrap();
         assert_eq!(
             f.apply([10, 128, 250]),
             [10, 128, 250],

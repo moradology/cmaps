@@ -4,19 +4,12 @@ use crate::error::{ColorFormulaError, ColorFormulaErrorKind};
 
 /// A set of the `R`, `G`, `B` channels a [`ColorFormula`] operation applies to.
 ///
-/// Combine with `|`; converts to and from `[bool; 3]` (`[R, G, B]`), so existing array
-/// arguments keep working wherever `impl Into<Channels>` is accepted.
+/// Combine channels with `|` or use a named set.
 ///
 /// ```
 /// use cmaps::{Channels, ColorFormula};
-///
-/// let warm = Channels::R | Channels::B;
-/// assert_eq!(<[bool; 3]>::from(warm), [true, false, true]);
-/// assert_eq!(Channels::from([true, true, true]), Channels::RGB);
-///
-/// let a = ColorFormula::gamma(Channels::RGB, 1.5)?;
-/// let b = ColorFormula::gamma([true; 3], 1.5)?; // arrays still work
-/// assert_eq!(a, b);
+/// assert_eq!(Channels::R | Channels::B, Channels::RB);
+/// let grade = ColorFormula::gamma(Channels::RB, 1.5)?;
 /// # Ok::<(), cmaps::ColorFormulaError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -31,6 +24,12 @@ impl Channels {
     pub const G: Self = Self([false, true, false]);
     /// The blue channel.
     pub const B: Self = Self([false, false, true]);
+    /// Red and green.
+    pub const RG: Self = Self([true, true, false]);
+    /// Red and blue.
+    pub const RB: Self = Self([true, false, true]);
+    /// Green and blue.
+    pub const GB: Self = Self([false, true, true]);
     /// All three channels.
     pub const RGB: Self = Self([true; 3]);
 
@@ -274,11 +273,11 @@ impl ColorFormula {
         self.stages.is_empty()
     }
 
-    /// Build a single `Gamma` operation on the selected `[R, G, B]` channels.
+    /// Build a single `Gamma` operation on the selected [`Channels`].
     ///
     /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `value` is not finite or `<= 0.0`.
-    pub fn gamma(channels: impl Into<Channels>, value: f64) -> Result<Self, ColorFormulaError> {
-        let channels = <[bool; 3]>::from(channels.into());
+    pub fn gamma(channels: Channels, value: f64) -> Result<Self, ColorFormulaError> {
+        let channels = channels.0;
         if !value.is_finite() || value <= 0.0 {
             return Err(bad_argument("gamma value must be a finite number > 0"));
         }
@@ -293,18 +292,17 @@ impl ColorFormula {
         Ok(Self { stages })
     }
 
-    /// Build a single `Sigmoidal` contrast operation on the selected `[R, G, B]` channels.
+    /// Build a single `Sigmoidal` contrast operation on the selected [`Channels`].
     ///
     /// Errors with [`ColorFormulaErrorKind::BadArgument`] if `contrast` or `bias` is not finite,
     /// or if `bias` is outside `[-f64::EPSILON, 1.0 + f64::EPSILON]` (matching `rio-color` /
-    /// `color-operations`). Near-zero contrast (`contrast.abs() < 1e-12`) or all-`false`
-    /// channels yields the identity formula.
+    /// `color-operations`). Near-zero contrast (`contrast.abs() < 1e-12`) or [`Channels::NONE`] yields the identity formula.
     pub fn sigmoidal(
-        channels: impl Into<Channels>,
+        channels: Channels,
         contrast: f64,
         bias: f64,
     ) -> Result<Self, ColorFormulaError> {
-        let channels = <[bool; 3]>::from(channels.into());
+        let channels = channels.0;
         if !contrast.is_finite() || !bias.is_finite() {
             return Err(bad_argument("sigmoidal contrast and bias must be finite"));
         }
@@ -334,7 +332,7 @@ impl ColorFormula {
         })
     }
 
-    /// Compose `self` followed by `next`, fusing adjacent LUT stages just as [`Self::parse`] does.
+    /// Compose `self` followed by `next`, fusing adjacent LUT stages just as [`str::parse`] does.
     ///
     /// Errors with [`ColorFormulaErrorKind::TooManyStages`] if the combined pipeline would exceed
     /// [`Self::MAX_STAGES`].
@@ -369,6 +367,10 @@ impl ColorFormula {
         }
         Ok(self)
     }
+}
+
+impl std::str::FromStr for ColorFormula {
+    type Err = ColorFormulaError;
 
     /// Parse and compile a formula such as `"Gamma RGB 1.5 Sigmoidal RGB 15 0.35 Saturation 1.2"`.
     ///
@@ -379,7 +381,7 @@ impl ColorFormula {
     /// `TooManyStages` past [`Self::MAX_STAGES`] stages, `UnknownOp` for an operation other
     /// than `Gamma` / `Sigmoidal` / `Saturation`, and `BadArgument` for a missing or invalid
     /// channel specifier or number. The empty formula is the identity.
-    pub fn parse(formula: &str) -> Result<Self, ColorFormulaError> {
+    fn from_str(formula: &str) -> Result<Self, ColorFormulaError> {
         if formula.len() > Self::MAX_LEN {
             return Err(ColorFormulaError::new(
                 ColorFormulaErrorKind::TooLong,
@@ -470,7 +472,9 @@ impl ColorFormula {
         }
         Ok(Self { stages })
     }
+}
 
+impl ColorFormula {
     /// The formula as one pass (an optional fused LUT, then an optional saturation), or `None`
     /// when LUT operations follow a `Saturation`, there are several saturations, or the
     /// saturation factor is not representable as a finite `f32`.
@@ -631,15 +635,6 @@ impl ColorFormula {
                 }
             }
         }
-    }
-}
-
-impl std::str::FromStr for ColorFormula {
-    type Err = ColorFormulaError;
-
-    #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::parse(s)
     }
 }
 

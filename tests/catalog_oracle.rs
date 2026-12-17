@@ -24,7 +24,7 @@ fn every_enabled_lut_matches_original_bytes() {
     assert_eq!(ColormapName::ALL.len(), expected);
     let mut enabled = ColormapName::ALL.iter();
     for (name, original) in names.into_iter().zip(bytes.as_chunks::<1024>().0) {
-        match ColormapName::parse(name) {
+        match name.parse::<ColormapName>() {
             Ok(map) => {
                 assert_eq!(enabled.next(), Some(&map), "{name}");
                 assert_eq!(map.as_str(), name);
@@ -32,7 +32,7 @@ fn every_enabled_lut_matches_original_bytes() {
                 assert_eq!(lut.rgba_table().as_flattened(), original, "{name}");
                 for (i, pixel) in original.as_chunks::<4>().0.iter().enumerate() {
                     assert_eq!(lut.rgba_u32()[i].to_le_bytes(), *pixel, "{name}[{i}]");
-                    assert_eq!(lut.rgb()[i], pixel[..3], "{name}[{i}]");
+                    assert_eq!(lut.rgb_table()[i], pixel[..3], "{name}[{i}]");
                 }
             }
             Err(err) => assert_eq!(err.kind(), ColormapErrorKind::UnknownName),
@@ -51,7 +51,7 @@ fn lookup_tracks_features() {
         ("thermal", cfg!(feature = "cmocean")),
         ("cfastie", cfg!(feature = "rio")),
     ] {
-        assert_eq!(ColormapName::parse(name).is_ok(), included, "{name}");
+        assert_eq!(name.parse::<ColormapName>().is_ok(), included, "{name}");
     }
     #[cfg(feature = "core")]
     assert!(std::ptr::eq(

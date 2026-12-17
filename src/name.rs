@@ -16,7 +16,7 @@ macro_rules! catalog {
         /// catalog colormaps (matplotlib, cmocean, ColorBrewer and rio-tiler's own ramps,
         /// each with its `_r` reversed variant where upstream has one).
         ///
-        /// Parse with [`str::parse`] or [`ColormapName::parse`] (trims whitespace,
+        /// Parse with [`str::parse`] (trims whitespace,
         /// case-insensitive, accepts `grey` and `ndvi` when their targets are enabled), then
         /// call [`ColormapName::lut`]. Every variant round-trips:
         /// `name.as_str().parse() == Ok(name)`.
@@ -30,7 +30,7 @@ macro_rules! catalog {
         ///
         /// let name: ColormapName = " Viridis ".parse().unwrap();
         /// assert_eq!(name, ColormapName::Viridis);
-        /// assert_eq!(ColormapName::parse("viridis"), Ok(ColormapName::Viridis));
+        /// assert_eq!("viridis".parse::<ColormapName>(), Ok(ColormapName::Viridis));
         /// assert_eq!(name.as_str(), "viridis");
         /// assert_eq!("grayscale".parse(), Ok(ColormapName::Grayscale));
         /// assert_eq!("ndvi".parse(), Ok(ColormapName::Rdylgn));
@@ -113,12 +113,6 @@ impl ColormapName {
     #[allow(non_upper_case_globals)]
     #[cfg(feature = "colorbrewer")]
     pub const Ndvi: Self = Self::Rdylgn;
-
-    /// Parse a colormap name (convenience wrapper over [`std::str::FromStr`]).
-    #[inline]
-    pub fn parse(s: &str) -> Result<Self, ColormapError> {
-        s.parse()
-    }
 
     /// Canonical lowercase name (`"grayscale"` for [`ColormapName::Grayscale`]).
     #[inline]
