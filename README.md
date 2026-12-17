@@ -39,6 +39,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `cargo run --example quickstart` runs a similar program.
 
+## Rescaling
+
+`Rescale::to_index` rounds to the nearest byte, with ties going up. In byte coordinates,
+index 0 covers `[0, 0.5)`, each interior index k covers `[k − 0.5, k + 0.5)`, and 255
+covers `[254.5, 255]`. LUTs and rescaled discrete maps use these indices. Linear ramps
+and half-open intervals use the unrounded `Rescale::to_byte` coordinate.
+
+Raster samples widen from `f32` to `f64` without endpoint snapping. For example,
+`0.7_f32` on `0.0..=0.7` maps just below 255. It selects index 255 but falls in
+`[254, 255)` for interval lookup.
+
 ## Features and targets
 
 | Feature | Default | Effect |

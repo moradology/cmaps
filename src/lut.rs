@@ -212,8 +212,8 @@ impl ColormapLut {
     /// Rescale each `f32` in `src` and map it to its RGBA8 colour in `dst`.
     ///
     /// Writes four consecutive RGBA bytes per pixel without allocating. Non-finite
-    /// values become transparent black. Finite values use double precision with exact
-    /// endpoint mapping when the bounds remain finite and distinct rounded to `f32`.
+    /// values become transparent black. Finite values widen to `f64` and round to
+    /// the nearest index via [`Rescale::to_index`] (ties up, no endpoint snapping).
     ///
     /// ```
     /// use cmaps::{ColormapLut, Rescale};
@@ -235,7 +235,7 @@ impl ColormapLut {
         );
         for (&v, out) in src.iter().zip(dst.as_chunks_mut::<4>().0) {
             *out = if v.is_finite() {
-                self.rgba_at(rescale.to_index_f32(v))
+                self.rgba_at(rescale.to_index(f64::from(v)))
             } else {
                 [0; 4]
             };
@@ -380,6 +380,7 @@ mod tests {
         assert_eq!(dst[0], nd);
         assert_eq!(dst[1], nd);
         assert_eq!(dst[2], nd);
+        assert_eq!(dst[5], lut.rgba_at(128));
     }
 
     #[test]
