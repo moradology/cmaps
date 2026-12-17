@@ -283,7 +283,7 @@ fn rescale_maps_onto_bytes_in_f64() {
     assert_eq!(r.to_byte(1e300), 255.0);
     assert!(r.to_byte(f64::NAN).is_nan());
     assert_eq!(r.to_index(f64::NAN), 0);
-    assert_eq!(r.to_index(999.0), 254);
+    assert_eq!(r.to_index(999.0), 255);
 
     assert_eq!(Rescale::new(5.0, 5.0).to_byte(7.0), 0.0, "empty range");
     assert_eq!(Rescale::new(10.0, 0.0).to_byte(0.0), 255.0, "reversed");
@@ -317,8 +317,8 @@ fn rescale_maps_onto_bytes_in_f64() {
     let spans = CustomColormap::intervals([(0.0, 128.0, BLACK), (128.0, 256.0, WHITE)]).unwrap();
     assert_eq!(spans.color_at(r.to_byte(200.0)), BLACK);
     assert_eq!(spans.color_at(r.to_byte(800.0)), WHITE);
-    // A discrete map takes the truncated byte.
-    let classes = CustomColormap::discrete([(127, WHITE)]).unwrap();
+    // A discrete map takes the rounded byte.
+    let classes = CustomColormap::discrete([(128, WHITE)]).unwrap();
     assert_eq!(classes.color_at(f64::from(r.to_index(500.0))), WHITE);
 }
 
@@ -496,21 +496,28 @@ fn linear_stops_return_exact_rgba_at_interior_stops_in_srgb_and_oklab() {
 }
 
 #[test]
-fn rescale_to_index_matches_to_byte_and_rio_tiler_on_bin_edges() {
-    // Regression for #65: Rescale::to_index must agree with rio_tiler.utils.linear_rescale
-    // and Rescale::to_byte truncated on every bin edge k / 255.0 (k = 0..=255) and 0.6.
+fn rescale_rounds_half_up() {
+    let r = Rescale::new(0.0, 255.0);
+    assert_eq!(r.to_index(0.49), 0);
+    assert_eq!(r.to_index(0.5), 1);
+    assert_eq!(r.to_index(254.5), 255);
+    assert_eq!(Rescale::new(0.3, 1.0).to_index(f64::from(0.3_f32)), 0);
+}
+
+#[test]
+fn rescale_to_index_matches_rounded_byte() {
     let unit = Rescale::new(0.0, 1.0);
     for k in 0..=255u8 {
         let v = f64::from(k) / 255.0;
         assert_eq!(unit.to_index(v), k, "k={k} (v={v})");
-        assert_eq!(unit.to_index(v), unit.to_byte(v) as u8, "k={k}");
+        assert_eq!(unit.to_index(v), unit.to_byte(v).round() as u8, "k={k}");
     }
     assert_eq!(unit.to_byte(0.6), 153.0);
     assert_eq!(unit.to_index(0.6), 153);
-    assert_eq!(unit.to_index(1.0_f64.next_down()), 254);
+    assert_eq!(unit.to_index(1.0_f64.next_down()), 255);
     assert_eq!(unit.to_index(1.0), 255);
 
-    // Consistency with to_byte truncation across forward, reversed, extreme, and subnormal ranges.
+    // Consistency with to_byte rounding across forward, reversed, extreme, and subnormal ranges.
     let tiny10 = f64::from_bits(10);
     let tiny1000 = f64::from_bits(1000);
     let cases = [
@@ -536,7 +543,7 @@ fn rescale_to_index_matches_to_byte_and_rio_tiler_on_bin_edges() {
         for v in probes {
             assert_eq!(
                 r.to_index(v),
-                r.to_byte(v) as u8,
+                r.to_byte(v).round() as u8,
                 "range=({}, {}) v={v:e}",
                 r.min(),
                 r.max()
@@ -721,7 +728,7 @@ fn interval_bounds_must_be_strictly_increasing() {
 }
 
 #[test]
-fn float32_rescale_endpoints_and_fallbacks() {
+fn float32_rescale_rounds_near_endpoints() {
     let lut = ColormapLut::from_fn(|i| [i, i, i, 255]);
     let map =
         CustomColormap::discrete((0..=255u8).map(|i| (i64::from(i), lut.rgba_at(i)))).unwrap();
@@ -737,18 +744,18 @@ fn float32_rescale_endpoints_and_fallbacks() {
     };
     for end in [0.7, 0.1, 0.3, 0.6, 0.9] {
         let x = end as f32;
-        check(0.0, end, &[x, x.next_down(), 0.0], &[255, 254, 0]);
+        check(0.0, end, &[x, x.next_down(), 0.0], &[255, 255, 0]);
         check(end, 0.0, &[x, 0.0], &[0, 255]);
     }
     check(0.1, 0.7, &[0.1, 0.7], &[0, 255]);
     check(0.0, 1e-45, &[0.0, f32::from_bits(1)], &[0, 255]);
     check(1.0, 1.0 + 1e-10, &[1.0, 1.0f32.next_up()], &[0, 255]);
     check(1e7 + 0.5, 1e7, &[1e7], &[255]);
-    check(0.0, 1e40, &[f32::MAX], &[8]);
-    check(-1e40, 1e40, &[0.0], &[127]);
+    check(0.0, 1e40, &[f32::MAX], &[9]);
+    check(-1e40, 1e40, &[0.0], &[128]);
     check(0.0, f64::INFINITY, &[1.0], &[0]);
     let scale = Rescale::new(0.0, 0.7);
-    assert_eq!(scale.to_index(f64::from(0.7f32)), 254);
+    assert_eq!(scale.to_index(f64::from(0.7f32)), 255);
     let pixels = [f32::NAN, f32::NEG_INFINITY, f32::INFINITY];
     let mut out = [[0; 4]; 3];
     lut.apply_f32(&pixels, scale, out.as_flattened_mut());
@@ -758,14 +765,28 @@ fn float32_rescale_endpoints_and_fallbacks() {
 }
 
 #[test]
-fn float32_rescaled_custom_maps_use_exact_endpoint_coordinates() {
-    for map in [
-        CustomColormap::intervals([(0.0, 1e-8, BLACK), (255.0, 256.0, WHITE)]).unwrap(),
-        gray_ramp(0.0, 255.0),
+fn float32_rescaled_custom_maps_keep_fractional_coordinates() {
+    let scale = Rescale::new(0.0, 0.7);
+    let v = 0.7_f32;
+    let x = scale.to_byte(f64::from(v));
+    assert!((254.5..255.0).contains(&x));
+    let check = |map: CustomColormap, expected| {
+        let mut out = [[0; 4]];
+        map.apply_f32_rescaled(&[v], scale, &mut out);
+        assert_eq!(out[0], expected);
+        assert_eq!(out[0], map.color_at_rescaled(f64::from(v), scale));
+    };
+    check(gray_ramp(0.0, 255.0), WHITE);
+    check(
         CustomColormap::linear([(0.0, BLACK), (255.0, WHITE)], ColormapSpace::Oklab).unwrap(),
-    ] {
-        let mut out = [[0; 4]; 2];
-        map.apply_f32_rescaled(&[0.1, 0.7], Rescale::new(0.1, 0.7), &mut out);
-        assert_eq!(out, [BLACK, WHITE]);
-    }
+        WHITE,
+    );
+    check(
+        CustomColormap::intervals([(254.0, 255.0, BLACK), (255.0, 256.0, WHITE)]).unwrap(),
+        BLACK,
+    );
+    check(
+        CustomColormap::intervals([(255.0, 256.0, WHITE)]).unwrap(),
+        [0; 4],
+    );
 }

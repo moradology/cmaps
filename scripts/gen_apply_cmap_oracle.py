@@ -20,7 +20,7 @@ Sections (one case per line, fields separated by `|`):
 
 rio-tiler has no linear ramp or rescale primitive of its own (TiTiler builds them), so those
 two sections are an exact rational-arithmetic reference of the documented semantics:
-round-half-up per channel, clamped ends; truncating `uint8` cast after clamping to 0..=255.
+round-half-up per channel, clamped ends; round-half-up to the nearest index after clamping to 0..=255.
 The Rust side allows 1 LSB of slack on linear ramps (f32 lerp); everything else is exact.
 
 Usage:  uv run scripts/gen_apply_cmap_oracle.py           # rewrite the fixture
@@ -171,7 +171,7 @@ def rescale():
                 outs.append(255 if (v > 0) == (hi > lo) else 0)
             else:
                 f = (Fraction(v) - Fraction(lo)) / (Fraction(hi) - Fraction(lo)) * 255
-                outs.append(int(min(max(f, 0), 255)))  # truncate toward zero
+                outs.append(rnd(min(max(f, 0), 255)))
         yield f"rescale {fl(lo)},{fl(hi)}|{','.join(fl(p) for p in probes)}|{','.join(map(str, outs))}"
 
 

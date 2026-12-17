@@ -441,8 +441,7 @@ impl CustomColormap {
 
     /// Look up `v` after rescaling it into `0..=255`. NaN always returns transparent black.
     ///
-    /// * Discrete: indexes the dense `0..=255` table directly with `rescale.to_index(v)`
-    ///   (matching rio-tiler's `uint8` truncation without a `u8 -> f64 -> i64 -> u8` round-trip).
+    /// * Discrete: looks up the nearest byte using [`Rescale::to_index`].
     /// * Linear / Intervals: evaluates [`Self::color_at`] at `rescale.to_byte(v)`.
     #[inline]
     pub fn color_at_rescaled(&self, v: f64, rescale: Rescale) -> [u8; 4] {
@@ -517,9 +516,9 @@ impl CustomColormap {
     /// representation dispatch outside the pixel loop.
     ///
     /// NaN pixels become transparent black, even for a degenerate range.
-    /// Pixels equal to a finite, distinct pair of bounds rounded to `f32` map exactly
-    /// to their respective endpoints. All other values use double precision as in
-    /// [`Self::color_at_rescaled`].
+    /// Each value is widened to `f64` as in [`Self::color_at_rescaled`], without snapping
+    /// endpoints. Discrete maps round to the nearest byte (ties up). Linear ramps and
+    /// intervals use the unrounded byte coordinate.
     ///
     /// # Panics
     ///
@@ -532,6 +531,14 @@ impl CustomColormap {
             src.len(),
             dst.len()
         );
+        // Degenerate ranges map even NaN to zero, so preserve missing pixels explicitly.
+        let byte = |v: f32| {
+            if v.is_nan() {
+                f64::NAN
+            } else {
+                rescale.to_byte(f64::from(v))
+            }
+        };
         match &self.repr {
             Repr::Discrete { dense, .. } => {
                 let table = dense.rgba_u32();
@@ -539,7 +546,7 @@ impl CustomColormap {
                     *out = if v.is_nan() {
                         [0; 4]
                     } else {
-                        table[usize::from(rescale.to_index_f32(v))].to_le_bytes()
+                        table[usize::from(rescale.to_index(f64::from(v)))].to_le_bytes()
                     };
                 }
             }
@@ -548,7 +555,7 @@ impl CustomColormap {
                 interp: Interp::Srgb,
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_srgb(stops, rescale.to_byte_f32(v));
+                    *out = lerp_stops_srgb(stops, byte(v));
                 }
             }
             Repr::Linear {
@@ -556,12 +563,12 @@ impl CustomColormap {
                 interp: Interp::Oklab(lab),
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_oklab(stops, lab, rescale.to_byte_f32(v));
+                    *out = lerp_stops_oklab(stops, lab, byte(v));
                 }
             }
             Repr::Intervals(spans) => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = spans.lookup(rescale.to_byte_f32(v));
+                    *out = spans.lookup(byte(v));
                 }
             }
         }
@@ -725,7 +732,7 @@ fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
 /// let r = Rescale::new(0.0, 1000.0);
 /// assert_eq!(r.to_byte(500.0), 127.5);
 /// assert_eq!(r.to_byte(-5.0), 0.0);
-/// assert_eq!(r.to_index(500.0), 127);
+/// assert_eq!(r.to_index(500.0), 128);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rescale {
@@ -776,36 +783,12 @@ impl Rescale {
         byte.clamp(0.0, 255.0)
     }
 
-    // Recognize the stored raster endpoints without shifting interior bin edges.
-    // If rounding collapses the range or overflows, retain the original bounds.
-    #[inline]
-    fn to_byte_f32(self, v: f32) -> f64 {
-        if v.is_nan() {
-            return f64::NAN;
-        }
-        let (min, max) = (self.min as f32, self.max as f32);
-        if min.is_finite() && max.is_finite() && min != max {
-            if v == min {
-                return 0.0;
-            }
-            if v == max {
-                return 255.0;
-            }
-        }
-        self.to_byte(f64::from(v))
-    }
-
-    #[inline]
-    pub(crate) fn to_index_f32(self, v: f32) -> u8 {
-        self.to_byte_f32(v) as u8
-    }
-
-    /// [`Self::to_byte`] truncated to a byte, as rio-tiler casts a rescaled array to `uint8`
-    /// (`NaN` gives index `0`, which may be opaque). [`ColormapLut::apply_f32`] and
-    /// [`CustomColormap::apply_f32_rescaled`] handle NaN separately as transparent black.
+    /// Round [`Self::to_byte`] to the nearest index, with ties going up and NaN mapping to 0.
+    /// In byte coordinates, bin 0 covers `[0, 0.5)`, interior bins cover
+    /// `[k - 0.5, k + 0.5)`, and bin 255 covers `[254.5, 255]`.
     #[inline]
     pub fn to_index(&self, v: f64) -> u8 {
-        self.to_byte(v) as u8
+        self.to_byte(v).round() as u8
     }
 }
 

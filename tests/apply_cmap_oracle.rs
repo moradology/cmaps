@@ -6,6 +6,7 @@
 //! neither Python nor network.
 //!
 //! Intentional divergences from the reference, all documented here:
+//! * Rescaled indices round half up instead of truncating like a NumPy uint8 cast.
 //! * Linear ramps interpolate in `f32` with the ratio computed in `f64` (halving the operands
 //!   when the span overflows), so a result may differ from the exact-rational reference by one
 //!   least-significant bit. rio-tiler itself has no linear primitive (TiTiler builds it with
@@ -142,10 +143,9 @@ fn rescale_matches_the_exact_reference_index_for_index() {
     }
 }
 
-/// Regression oracle for #65: `Rescale::to_index` must agree with `rio_tiler.utils.linear_rescale`
-/// and `Rescale::to_byte` truncated across all 256 bin edges `k / 255.0` and `0.6`.
+/// Regression for #65 at integer byte coordinates.
 #[test]
-fn rescale_to_index_matches_rio_tiler_bin_edges_65() {
+fn rescale_preserves_integer_byte_coordinates_65() {
     let r = Rescale::new(0.0, 1.0);
     for k in 0..=255u8 {
         let v = f64::from(k) / 255.0;
@@ -154,11 +154,7 @@ fn rescale_to_index_matches_rio_tiler_bin_edges_65() {
             k,
             "rio_tiler.utils.linear_rescale((0, 1)) maps {k}/255.0 to {k}"
         );
-        assert_eq!(
-            r.to_index(v),
-            r.to_byte(v) as u8,
-            "to_index == to_byte as u8"
-        );
+        assert_eq!(r.to_byte(v), f64::from(k));
     }
     assert_eq!(r.to_byte(0.6), 153.0);
     assert_eq!(r.to_index(0.6), 153);
