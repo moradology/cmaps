@@ -212,7 +212,8 @@ impl ColormapLut {
     /// Rescale each `f32` in `src` and map it to its RGBA8 colour in `dst`.
     ///
     /// Non-finite values (`NaN`, `+Inf`, `-Inf`) are written as `nodata_rgba`; finite values
-    /// map to `self.rgba(rescale.to_index(v))`. Performs no heap allocation.
+    /// use double precision with exact endpoint mapping when the bounds remain finite
+    /// and distinct after rounding to `f32`. Performs no heap allocation.
     ///
     /// ```
     /// use cmaps::{ColormapLut, Rescale};
@@ -243,7 +244,7 @@ impl ColormapLut {
         );
         for (&v, out) in src.iter().zip(dst.iter_mut()) {
             *out = if v.is_finite() {
-                self.rgba(rescale.to_index(f64::from(v)))
+                self.rgba(rescale.to_index_f32(v))
             } else {
                 nodata_rgba
             };

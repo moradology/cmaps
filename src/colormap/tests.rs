@@ -712,3 +712,52 @@ fn interval_bounds_must_be_strictly_increasing() {
     }
     assert_interval_parity(&[(-inf, -1., BLACK), (-1., 1., WHITE), (1., inf, BLACK)]);
 }
+
+#[test]
+fn float32_rescale_endpoints_and_fallbacks() {
+    let lut = ColormapLut::from_fn(|i| [i, i, i, 255]);
+    let map = CustomColormap::discrete((0..=255u8).map(|i| (i64::from(i), lut.rgba(i)))).unwrap();
+    let check = |lo, hi, pixels: &[f32], indices: &[u8]| {
+        let scale = Rescale::new(lo, hi);
+        let expected: Vec<_> = indices.iter().map(|&i| lut.rgba(i)).collect();
+        let mut out = vec![[0; 4]; pixels.len()];
+        lut.apply_f32(pixels, scale, [0; 4], &mut out);
+        assert_eq!(out, expected, "LUT {lo}..{hi}");
+        out.fill([0; 4]);
+        map.apply_f32_rescaled(pixels, scale, &mut out);
+        assert_eq!(out, expected, "discrete {lo}..{hi}");
+    };
+    for end in [0.7, 0.1, 0.3, 0.6, 0.9] {
+        let x = end as f32;
+        check(0.0, end, &[x, x.next_down(), 0.0], &[255, 254, 0]);
+        check(end, 0.0, &[x, 0.0], &[0, 255]);
+    }
+    check(0.1, 0.7, &[0.1, 0.7], &[0, 255]);
+    check(0.0, 1e-45, &[0.0, f32::from_bits(1)], &[0, 255]);
+    check(1.0, 1.0 + 1e-10, &[1.0, 1.0f32.next_up()], &[0, 255]);
+    check(1e7 + 0.5, 1e7, &[1e7], &[255]);
+    check(0.0, 1e40, &[f32::MAX], &[8]);
+    check(-1e40, 1e40, &[0.0], &[127]);
+    check(0.0, f64::INFINITY, &[1.0], &[0]);
+    let scale = Rescale::new(0.0, 0.7);
+    assert_eq!(scale.to_index(f64::from(0.7f32)), 254);
+    let pixels = [f32::NAN, f32::NEG_INFINITY, f32::INFINITY];
+    let mut out = [[0; 4]; 3];
+    lut.apply_f32(&pixels, scale, [42; 4], &mut out);
+    assert_eq!(out, [[42; 4]; 3]);
+    map.apply_f32_rescaled(&pixels, scale, &mut out);
+    assert_eq!(out, [BLACK, BLACK, WHITE]);
+}
+
+#[test]
+fn float32_rescaled_custom_maps_use_exact_endpoint_coordinates() {
+    for map in [
+        CustomColormap::intervals([(0.0, 1e-8, BLACK), (255.0, 256.0, WHITE)]).unwrap(),
+        gray_ramp(0.0, 255.0),
+        CustomColormap::linear([(0.0, BLACK), (255.0, WHITE)], ColormapSpace::Oklab).unwrap(),
+    ] {
+        let mut out = [[0; 4]; 2];
+        map.apply_f32_rescaled(&[0.1, 0.7], Rescale::new(0.1, 0.7), &mut out);
+        assert_eq!(out, [BLACK, WHITE]);
+    }
+}
