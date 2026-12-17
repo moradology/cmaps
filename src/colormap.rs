@@ -513,7 +513,9 @@ impl CustomColormap {
     /// Apply this colormap with `rescale` to a slice of `f32` values into `dst`, hoisting
     /// representation dispatch outside the pixel loop.
     ///
-    /// Every element produces the same RGBA8 colour as `self.color_at_rescaled(f64::from(v), rescale)`.
+    /// Pixels equal to a finite, distinct pair of bounds rounded to `f32` map exactly
+    /// to their respective endpoints. All other values use double precision as in
+    /// [`Self::color_at_rescaled`].
     ///
     /// # Panics
     ///
@@ -530,7 +532,7 @@ impl CustomColormap {
             Repr::Discrete { dense, .. } => {
                 let table = dense.rgba_u32();
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = table[usize::from(rescale.to_index(f64::from(v)))].to_le_bytes();
+                    *out = table[usize::from(rescale.to_index_f32(v))].to_le_bytes();
                 }
             }
             Repr::Linear {
@@ -538,7 +540,7 @@ impl CustomColormap {
                 interp: Interp::Srgb,
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_srgb(stops, rescale.to_byte(f64::from(v)));
+                    *out = lerp_stops_srgb(stops, rescale.to_byte_f32(v));
                 }
             }
             Repr::Linear {
@@ -546,12 +548,12 @@ impl CustomColormap {
                 interp: Interp::Oklab(lab),
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_oklab(stops, lab, rescale.to_byte(f64::from(v)));
+                    *out = lerp_stops_oklab(stops, lab, rescale.to_byte_f32(v));
                 }
             }
             Repr::Intervals(spans) => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = spans.lookup(rescale.to_byte(f64::from(v)));
+                    *out = spans.lookup(rescale.to_byte_f32(v));
                 }
             }
         }
@@ -764,6 +766,27 @@ impl Rescale {
             t * 255.0
         };
         byte.clamp(0.0, 255.0)
+    }
+
+    // Recognize the stored raster endpoints without shifting interior bin edges.
+    // If rounding collapses the range or overflows, retain the original bounds.
+    #[inline]
+    fn to_byte_f32(self, v: f32) -> f64 {
+        let (min, max) = (self.min as f32, self.max as f32);
+        if min.is_finite() && max.is_finite() && min != max {
+            if v == min {
+                return 0.0;
+            }
+            if v == max {
+                return 255.0;
+            }
+        }
+        self.to_byte(f64::from(v))
+    }
+
+    #[inline]
+    pub(crate) fn to_index_f32(self, v: f32) -> u8 {
+        self.to_byte_f32(v) as u8
     }
 
     /// [`Self::to_byte`] truncated to a byte, as rio-tiler casts a rescaled array to `uint8`
