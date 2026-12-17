@@ -302,3 +302,52 @@ fn negative_saturation_and_sigmoidal_bias_epsilon_match_color_operations_65() {
         );
     }
 }
+
+#[test]
+fn comma_channel_selectors() {
+    let parse = |s: &str| ColorFormula::parse(s).unwrap();
+    assert_eq!(parse("gamma r,g 2").apply([64; 3]), [127, 127, 64]);
+    for (input, compact) in [
+        ("gamma r,g 2", "gamma rg 2"),
+        ("sigmoidal r,b 10 0.5", "sigmoidal rb 10 0.5"),
+        ("gamma R,G,B 2", "gamma rgb 2"),
+        ("gamma r,g,b 2", "gamma rgb 2"),
+        ("gamma b,R 1.5", "gamma br 1.5"),
+        ("gamma 1,2 2", "gamma rg 2"),
+        ("gamma r,,g 2", "gamma rg 2"),
+        ("gamma ,r 2", "gamma r 2"),
+        ("gamma r, 2", "gamma r 2"),
+        ("gamma rgb, 2", "gamma rgb 2"),
+        (
+            "gamma r,g 2, sigmoidal r,b 10 0.5",
+            "gamma rg 2 sigmoidal rb 10 0.5",
+        ),
+        ("gamma r,g 2,saturation 1.5,", "gamma rg 2 saturation 1.5"),
+        (
+            "gamma,rgb,2,sigmoidal,rb,10,0.5",
+            "gamma rgb 2 sigmoidal rb 10 0.5",
+        ),
+        ("sigmoidal rgb,10 0.5", "sigmoidal rgb 10 0.5"),
+        ("sigmoidal r,2 10 0.5", "sigmoidal rg 10 0.5"),
+        ("gamma rgb,2,saturation 1.5", "gamma rgb 2 saturation 1.5"),
+        ("gamma r,2", "gamma r 2"),
+    ] {
+        assert_eq!(parse(input), parse(compact), "{input}");
+    }
+}
+
+#[test]
+fn invalid_comma_channel_selectors() {
+    for input in [
+        "gamma , 2",
+        "gamma r,x 2",
+        "gamma r, g 2",
+        "sigmoidal r,4 10 0.5",
+    ] {
+        assert_eq!(
+            ColorFormula::parse(input).unwrap_err().kind(),
+            ColorFormulaErrorKind::BadArgument,
+            "{input}"
+        );
+    }
+}
