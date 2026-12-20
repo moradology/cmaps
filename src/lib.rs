@@ -9,7 +9,8 @@
 //!   allocate and cache their result on first use. Pixel lookups via [`ColormapLut::rgba_at`]
 //!   and [`ColormapLut::rgb_at`] never allocate.
 //! * [`CustomColormap`] — discrete, linear and interval colormaps, built in code or (with the
-//!   `json` feature) from TiTiler-style JSON. [`Rescale`] maps values into `0..=255`.
+//!   `json` feature) from TiTiler-style JSON. [`Rescale`] maps values into `0..=255`, and
+//!   its [`Rounding`] picks the nearest byte or TiTiler's truncating `uint8` cast.
 //! * [`ColorFormula`] — `Gamma`, `Sigmoidal` and `Saturation` operations compiled into LUTs.
 //! * [`Colormap2dName`] — four bivariate presets backed by 256 × 256 [`Lut2d`] tables.
 //! * [`oklab`] — OKLab conversion, blending and relighting.
@@ -112,6 +113,7 @@ pub use color_formula::{Channels, ColorFormula, SinglePass, Transparent};
 pub use colormap::JsonKind;
 pub use colormap::{
     ColormapSpace, ColormapView, CustomColormap, DiscreteSparse, DiscreteSparseIter, Rescale,
+    Rounding,
 };
 pub use error::{ColorFormulaError, ColorFormulaErrorKind, ColormapError, ColormapErrorKind};
 pub use lut::{ColormapLut, NodataPalette};

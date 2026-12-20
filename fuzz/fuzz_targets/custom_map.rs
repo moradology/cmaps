@@ -11,7 +11,9 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use cmaps::{ColormapErrorKind, ColormapSpace, ColormapView, CustomColormap, JsonKind, Rescale};
+use cmaps::{
+    ColormapErrorKind, ColormapSpace, ColormapView, CustomColormap, JsonKind, Rescale, Rounding,
+};
 use libfuzzer_sys::fuzz_target;
 
 #[derive(Debug, Arbitrary)]
@@ -200,12 +202,20 @@ fn fuzz_json(text: &str, linear: Option<&Space>, probes: &[f64], (min, max): (f6
     for &v in probes.iter().take(64) {
         let _ = cmap.color_at(rescale.to_byte(v));
         let _ = cmap.color_at(f64::from(rescale.to_index(v)));
-        let rescaled = cmap.color_at_rescaled(v, rescale);
-        let via_scalar = match cmap.view() {
-            ColormapView::Discrete { .. } => cmap.color_at(f64::from(rescale.to_index(v))),
-            _ => cmap.color_at(rescale.to_byte(v)),
-        };
-        assert_eq!(rescaled, via_scalar);
+        for rounding in [Rounding::Nearest, Rounding::Truncate, Rounding::TruncateF32] {
+            let rescale = rescale.with_rounding(rounding);
+            let rescaled = cmap.color_at_rescaled(v, rescale);
+            let via_scalar = match cmap.view() {
+                _ if v.is_nan() => [0; 4],
+                ColormapView::Linear { .. } | ColormapView::Intervals(_)
+                    if rounding == Rounding::Nearest =>
+                {
+                    cmap.color_at(rescale.to_byte(v))
+                }
+                _ => cmap.color_at(f64::from(rescale.to_index(v))),
+            };
+            assert_eq!(rescaled, via_scalar);
+        }
         let byte = rescale.to_byte(v);
         assert!(byte.is_nan() || (0.0..=255.0).contains(&byte));
         if let ColormapView::Linear { stops, space } = cmap.view() {

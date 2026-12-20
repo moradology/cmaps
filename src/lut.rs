@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use crate::{ColorFormula, Rescale, Transparent};
+use crate::{ColorFormula, Rescale, Rounding, Transparent};
 
 /// L1-resident 256-entry colormap LUT, held as packed RGBA8 and as opaque RGB8.
 ///
@@ -212,15 +212,19 @@ impl ColormapLut {
     /// Rescale each `f32` in `src` and map it to its RGBA8 colour in `dst`.
     ///
     /// Writes four consecutive RGBA bytes per pixel without allocating. Non-finite
-    /// values become transparent black. Finite values widen to `f64` and round to
-    /// the nearest index via [`Rescale::to_index`] (ties up, no endpoint snapping).
+    /// values become transparent black. Finite values widen to `f64` and select the
+    /// index [`Rescale::to_index`] gives (no endpoint snapping), so `rescale`'s
+    /// [`Rounding`] applies.
     ///
     /// ```
-    /// use cmaps::{ColormapLut, Rescale};
+    /// use cmaps::{ColormapLut, Rescale, Rounding};
     /// let lut = ColormapLut::from_fn(|i| [i, i, i, 255]);
-    /// let mut dst = [0xff; 8];
-    /// lut.apply_f32(&[f32::NAN, 10.0], Rescale::new(0.0, 255.0), &mut dst);
-    /// assert_eq!(dst, [0, 0, 0, 0, 10, 10, 10, 255]);
+    /// let mut dst = [0xff; 12];
+    /// let r = Rescale::new(0.0, 255.0);
+    /// lut.apply_f32(&[f32::NAN, 10.0, 10.5], r, &mut dst);
+    /// assert_eq!(dst, [0, 0, 0, 0, 10, 10, 10, 255, 11, 11, 11, 255]);
+    /// lut.apply_f32(&[10.5], r.with_rounding(Rounding::Truncate), &mut dst[..4]);
+    /// assert_eq!(dst[..4], [10, 10, 10, 255]);
     /// ```
     ///
     /// # Panics
@@ -233,6 +237,24 @@ impl ColormapLut {
             dst.len(),
             "four bytes per pixel must equal dst length"
         );
+        // One copy of the pixel loop per rounding, so no pixel re-checks the mode.
+        match rescale.rounding() {
+            Rounding::Nearest => {
+                self.apply_rescaled(src, rescale.with_rounding(Rounding::Nearest), dst)
+            }
+            Rounding::Truncate => {
+                self.apply_rescaled(src, rescale.with_rounding(Rounding::Truncate), dst)
+            }
+            Rounding::TruncateF32 => {
+                self.apply_rescaled(src, rescale.with_rounding(Rounding::TruncateF32), dst)
+            }
+        }
+    }
+
+    /// The pixel loop of [`Self::apply_f32`], inlined into each of its arms so
+    /// `rescale.rounding()` is a constant there.
+    #[inline(always)]
+    fn apply_rescaled(&self, src: &[f32], rescale: Rescale, dst: &mut [u8]) {
         for (&v, out) in src.iter().zip(dst.as_chunks_mut::<4>().0) {
             *out = if v.is_finite() {
                 self.rgba_at(rescale.to_index(f64::from(v)))

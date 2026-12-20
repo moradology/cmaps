@@ -17,10 +17,15 @@ Sections (one case per line, fields separated by `|`):
   intervals <lo:hi:rgba,...> | <probe values> | RGBA per probe     (apply_cmap, sequence colormap)
   linear <k:rgba,...> | <probe keys> | RGBA per probe              (exact-rational sRGB ramp)
   rescale <min>,<max> | <probe values> | byte index per probe      (exact-rational rescale)
+  pipeline <dtype> <min>,<max> <map> | <probe values> | uint8 per probe | RGBA per probe
+                                    (ImageData.rescale, then apply_cmap, as TiTiler renders)
 
-rio-tiler has no linear ramp or rescale primitive of its own (TiTiler builds them), so those
-two sections are an exact rational-arithmetic reference of the documented semantics:
-round-half-up per channel, clamped ends; round-half-up to the nearest index after clamping to 0..=255.
+rio-tiler has no linear ramp primitive, so the `linear` section is an exact rational-arithmetic
+reference of the documented semantics (round-half-up per channel, clamped ends). The `rescale`
+section is the same kind of reference for `cmaps::Rounding::Nearest`, which rounds to the
+nearest index where rio-tiler truncates. The `pipeline` section is rio-tiler's own rescale:
+`linear_rescale` in float64, stored back into the raster's dtype, cast to uint8, then
+`apply_cmap`; `<map>` is `named:<name>`, `discrete:<k:rgba,...>` or `intervals:<lo:hi:rgba,...>`.
 The Rust side allows 1 LSB of slack on linear ramps (f32 lerp); everything else is exact.
 
 Usage:  uv run scripts/gen_apply_cmap_oracle.py           # rewrite the fixture
@@ -35,9 +40,12 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+import warnings
+
 import numpy as np
 import rio_tiler
 from rio_tiler.colormap import apply_cmap, cmap
+from rio_tiler.models import ImageData
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "tests/data/apply_cmap_oracle.txt"
@@ -175,12 +183,62 @@ def rescale():
         yield f"rescale {fl(lo)},{fl(hi)}|{','.join(fl(p) for p in probes)}|{','.join(map(str, outs))}"
 
 
+def pipeline():
+    """TiTiler's `rescale=<min>,<max>` plus `colormap`: `ImageData.rescale`, then `apply_cmap`.
+
+    `rescale` computes in float64 and stores the result back into the raster's own array
+    before the uint8 cast, so a float32 raster rounds to float32 first. Probes sit on, just
+    either side of, and halfway between byte edges, at the ends, outside the range, and at
+    NaN / ±inf, as values of the raster's dtype.
+    """
+    discrete = {0: (10, 0, 0, 255), 1: (20, 0, 0, 255), 126: (0, 126, 0, 255),
+                127: (0, 127, 0, 255), 128: (0, 128, 0, 255), 253: (0, 0, 253, 255),
+                254: (0, 0, 254, 255), 255: (0, 0, 255, 255)}
+    spans = [((0, 1), (1, 1, 1, 255)), ((1, 127.5), (2, 2, 2, 255)),
+             ((127.5, 128.5), (3, 3, 3, 255)), ((128.5, 254.5), (4, 4, 4, 255)),
+             ((254.5, 256), (5, 5, 5, 255))]
+    maps = {
+        "viridis": ("named:viridis", cmap.get("viridis")),
+        "rdylgn": ("named:rdylgn", cmap.get("rdylgn")),
+        "discrete": ("discrete:" + ",".join(f"{k}:{hexc(v)}" for k, v in discrete.items()),
+                     discrete),
+        "intervals": ("intervals:" + ",".join(f"{fl(lo)}:{fl(hi)}:{hexc(v)}"
+                                              for (lo, hi), v in spans), spans),
+    }
+    cases = [
+        ("float64", 0.0, 1000.0, "discrete"), ("float64", -1.0, 1.0, "rdylgn"),
+        ("float64", 0.0, 0.7, "viridis"), ("float64", 5.0, 5.0, "intervals"),
+        ("float32", 0.0, 1000.0, "viridis"), ("float32", -1.0, 1.0, "discrete"),
+        ("float32", 0.0, 0.7, "intervals"), ("float32", 5.0, 5.0, "rdylgn"),
+    ]
+    for dtype, lo, hi, which in cases:
+        f = np.dtype(dtype).type
+        edges = [f(lo + k * (hi - lo) / 255) for k in (1, 127, 128, 254, 255)]
+        probes = [f(lo), f(hi), f(lo - 1), f(hi + 1), f(math.inf), f(-math.inf), f(math.nan)]
+        for e in edges:
+            probes += [e, np.nextafter(e, f(-math.inf)), np.nextafter(e, f(math.inf))]
+        probes += [f(lo + (k + 0.5) * (hi - lo) / 255) for k in (0, 127, 254)]
+        probes = list(dict.fromkeys(float(p) for p in probes))
+        arr = np.ma.MaskedArray(np.array(probes, dtype=dtype).reshape(1, 1, -1), mask=False)
+        img = ImageData(arr)
+        with warnings.catch_warnings(), np.errstate(all="ignore"):
+            warnings.simplefilter("ignore")  # NaN and 0/0 casts
+            img.rescale(in_range=[(lo, hi)])
+        data = img.array.data
+        assert data.dtype == np.uint8, data.dtype
+        spec, cm = maps[which]
+        out, mask = apply_cmap(data, cm)
+        rgba = np.concatenate([out, mask[None]], axis=0)[:, 0, :].T
+        yield (f"pipeline {dtype} {fl(lo)},{fl(hi)} {spec}|{','.join(fl(p) for p in probes)}|"
+               f"{','.join(str(int(b)) for b in data[0, 0])}|{''.join(hexc(c) for c in rgba)}")
+
+
 def build() -> str:
     header = (
         f"# rio-tiler {rio_tiler.__version__} apply_cmap oracle; "
         "regenerate with scripts/gen_apply_cmap_oracle.py\n"
     )
-    lines = [*named(), *discrete(), *intervals(), *linear(), *rescale()]
+    lines = [*named(), *discrete(), *intervals(), *linear(), *rescale(), *pipeline()]
     return header + "\n".join(lines) + "\n"
 
 
