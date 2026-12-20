@@ -491,10 +491,9 @@ impl CustomColormap {
     /// `rescale` followed by its colormap, except that a NaN `v` stays transparent.
     #[inline]
     pub fn color_at_rescaled(&self, v: f64, rescale: Rescale) -> [u8; 4] {
-        if v.is_nan() {
-            return [0; 4];
-        }
-        match &self.repr {
+        // A NaN `v` takes the ordinary path (to index 0, key 0 or a NaN key, none of which
+        // panics) and is cleared afterwards, so no value branches on NaN.
+        let rgba = match &self.repr {
             Repr::Discrete { dense, .. } => dense.rgba_at(rescale.to_index(v)),
             Repr::Linear { stops, interp } => lerp_stops(stops, interp, rescale.key(v)),
             Repr::Intervals(spans) => match rescale.rounding() {
@@ -503,7 +502,8 @@ impl CustomColormap {
                     spans.lookup_byte(rescale.to_index(v))
                 }
             },
-        }
+        };
+        clear_if(v.is_nan(), rgba)
     }
 
     /// Apply this colormap to a slice of `f32` values into `dst`, hoisting representation
@@ -600,14 +600,8 @@ impl CustomColormap {
     /// `rescale.rounding()` is a constant there.
     #[inline(always)]
     fn apply_rescaled(&self, src: &[f32], rescale: Rescale, dst: &mut [[u8; 4]]) {
-        // Degenerate ranges map even NaN to zero, so preserve missing pixels explicitly.
-        let key = |v: f32| {
-            if v.is_nan() {
-                f64::NAN
-            } else {
-                rescale.key(f64::from(v))
-            }
-        };
+        // As in `color_at_rescaled`, NaN pixels are looked up like any other, then cleared.
+        let key = |v: f32| rescale.key(f64::from(v));
         match &self.repr {
             Repr::Discrete { dense, .. } => apply_indexed(dense.rgba_u32(), src, rescale, dst),
             Repr::Linear {
@@ -615,7 +609,7 @@ impl CustomColormap {
                 interp: Interp::Srgb,
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_srgb(stops, key(v));
+                    *out = clear_if(v.is_nan(), lerp_stops_srgb(stops, key(v)));
                 }
             }
             Repr::Linear {
@@ -623,13 +617,13 @@ impl CustomColormap {
                 interp: Interp::Oklab(lab),
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_oklab(stops, lab, key(v));
+                    *out = clear_if(v.is_nan(), lerp_stops_oklab(stops, lab, key(v)));
                 }
             }
             Repr::Intervals(spans) => match rescale.rounding() {
                 Rounding::Nearest => {
                     for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                        *out = spans.lookup(key(v));
+                        *out = clear_if(v.is_nan(), spans.lookup(key(v)));
                     }
                 }
                 Rounding::Truncate | Rounding::TruncateF32 => {
@@ -674,12 +668,17 @@ impl CustomColormap {
 #[inline(always)]
 fn apply_indexed(table: &[u32; 256], src: &[f32], rescale: Rescale, dst: &mut [[u8; 4]]) {
     for (&v, out) in src.iter().zip(dst.iter_mut()) {
-        *out = if v.is_nan() {
-            [0; 4]
-        } else {
-            table[usize::from(rescale.to_index(f64::from(v)))].to_le_bytes()
-        };
+        let rgba = table[usize::from(rescale.to_index(f64::from(v)))].to_le_bytes();
+        *out = clear_if(v.is_nan(), rgba);
     }
+}
+
+/// `rgba`, or transparent black when `nan` is set, as a select rather than a branch.
+/// `select_unpredictable` keeps it a select: without it, x86 turns a select of a table load
+/// inside a loop back into a conditional jump.
+#[inline(always)]
+fn clear_if(nan: bool, rgba: [u8; 4]) -> [u8; 4] {
+    std::hint::select_unpredictable(nan, [0; 4], rgba)
 }
 
 /// `2^63`: the first `f64` above every `i64` (`-I64_LIMIT` is exactly `i64::MIN`).
@@ -945,8 +944,9 @@ impl Rescale {
         self.rounding.index(self.to_byte(v))
     }
 
-    /// The key ramps and intervals look up for a non-NaN `v`: the unrounded byte with
-    /// [`Rounding::Nearest`], the byte index otherwise.
+    /// The key ramps and intervals look up: the unrounded byte with [`Rounding::Nearest`],
+    /// the byte index otherwise. A NaN `v` gives a NaN key, or 0 for a degenerate range or a
+    /// truncating rounding.
     #[inline]
     fn key(&self, v: f64) -> f64 {
         match self.rounding {
