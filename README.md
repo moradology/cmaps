@@ -80,7 +80,8 @@ bytes. `Rescale::with_rounding` reproduces that: `Rounding::Truncate` for intege
 `float64` rasters, `Rounding::TruncateF32` for `float32` rasters, whose store first rounds
 the value to `f32`. With either, `to_index`, the LUT and discrete lookups, and
 `CustomColormap::color_at_rescaled` for every kind of map use the truncated byte. NaN
-still renders transparent.
+still renders transparent. Interval maps keep a 1 KiB table of their colours at the 256
+bytes, so in these modes a rescaled interval lookup is one index, as for a discrete map.
 
 ```rust
 use cmaps::{Rescale, Rounding};

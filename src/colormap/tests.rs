@@ -733,6 +733,100 @@ fn interval_bounds_must_be_strictly_increasing() {
 }
 
 #[test]
+fn truncating_rescale_reads_interval_colors_from_the_byte_table() {
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+    // A positive width: whole, half or fine fraction of a byte.
+    fn width(state: &mut u64) -> f64 {
+        let r = next(state);
+        let whole = ((r >> 2) % 40) as f64;
+        match r % 3 {
+            0 => whole + 1.0,
+            1 => whole + 0.5,
+            _ => whole + (1 + (r >> 8) % 999) as f64 / 1000.0,
+        }
+    }
+    // A start between -20 and 260, on the same kinds of grid.
+    fn start(state: &mut u64) -> f64 {
+        width(state) * 7.0 - 20.0
+    }
+    let inf = f64::INFINITY;
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    for map in 0..300 {
+        // Sorted spans (touching or with gaps) take the one-pass build; the rest overlap.
+        let sorted = next(&mut state).is_multiple_of(2);
+        let mut cursor = start(&mut state);
+        let mut spans = Vec::new();
+        for i in 0..1 + next(&mut state) % 8 {
+            let lo = if !sorted {
+                start(&mut state)
+            } else if next(&mut state).is_multiple_of(2) {
+                cursor
+            } else {
+                cursor + width(&mut state)
+            };
+            cursor = lo + width(&mut state);
+            spans.push((lo, cursor, [i as u8 + 1, map as u8, 0, 255]));
+        }
+        if next(&mut state).is_multiple_of(8) {
+            spans[0].0 = -inf;
+        }
+        if next(&mut state).is_multiple_of(8) {
+            spans.last_mut().unwrap().1 = inf;
+        }
+        let cmap = CustomColormap::intervals(spans.iter().copied()).unwrap();
+        let Repr::Intervals(intervals) = &cmap.repr else {
+            unreachable!()
+        };
+
+        let a = start(&mut state);
+        let b = a + 10.0 * width(&mut state);
+        let ranges = [
+            (0.0, 255.0),
+            (a, b),
+            (b, a),
+            (a, a),
+            (f64::NAN, b),
+            (a, inf),
+            (-inf, inf),
+        ];
+        for (min, max) in ranges {
+            // Every byte's midpoint and lower edge, the ends, and values past them.
+            let mut values = vec![f64::NAN, inf, -inf, f64::MAX, -f64::MAX, min, max];
+            for k in 0..=255 {
+                for t in [f64::from(k), f64::from(k) + 0.5] {
+                    values.push(min + (max - min) * t / 255.0);
+                }
+            }
+            let f32s: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+            for rounding in [Rounding::Truncate, Rounding::TruncateF32] {
+                let rescale = Rescale::new(min, max).with_rounding(rounding);
+                let want = |v: f64| {
+                    if v.is_nan() {
+                        [0; 4]
+                    } else {
+                        intervals.lookup(f64::from(rescale.to_index(v)))
+                    }
+                };
+                let at = format!("{spans:?} on {min}..{max} with {rounding:?}");
+                for &v in &values {
+                    assert_eq!(cmap.color_at_rescaled(v, rescale), want(v), "{v} in {at}");
+                }
+                let mut out = vec![[0; 4]; f32s.len()];
+                cmap.apply_f32_rescaled(&f32s, rescale, &mut out);
+                for (&v, &got) in f32s.iter().zip(&out) {
+                    assert_eq!(got, want(f64::from(v)), "f32 {v} in {at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn float32_rescale_rounds_near_endpoints() {
     let lut = ColormapLut::from_fn(|i| [i, i, i, 255]);
     let map =
