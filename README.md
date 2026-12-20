@@ -65,14 +65,33 @@ Skip the CPU `apply_*` methods when the engine already performs those steps.
 
 ## Rescaling
 
-`Rescale::to_index` rounds to the nearest byte, with ties going up. In byte coordinates,
-index 0 covers `[0, 0.5)`, each interior index k covers `[k − 0.5, k + 0.5)`, and 255
-covers `[254.5, 255]`. LUTs and rescaled discrete maps use these indices. Linear ramps
-and half-open intervals use the unrounded `Rescale::to_byte` coordinate.
+By default `Rescale::to_index` rounds to the nearest byte, with ties going up. In byte
+coordinates, index 0 covers `[0, 0.5)`, each interior index k covers `[k − 0.5, k + 0.5)`,
+and 255 covers `[254.5, 255]`. LUTs and rescaled discrete maps use these indices. Linear
+ramps and half-open intervals use the unrounded `Rescale::to_byte` coordinate.
 
 Raster samples widen from `f32` to `f64` without endpoint snapping. For example,
 `0.7_f32` on `0.0..=0.7` maps just below 255. It selects index 255 but falls in
 `[254, 255)` for interval lookup.
+
+TiTiler does not round. rio-tiler rescales in `f64`, stores the result in the raster's
+own array and casts it to `uint8`, which truncates, and its colormap then sees only those
+bytes. `Rescale::with_rounding` reproduces that: `Rounding::Truncate` for integer and
+`float64` rasters, `Rounding::TruncateF32` for `float32` rasters, whose store first rounds
+the value to `f32`. With either, `to_index`, the LUT and discrete lookups, and
+`CustomColormap::color_at_rescaled` for every kind of map use the truncated byte. NaN
+still renders transparent.
+
+```rust
+use cmaps::{Rescale, Rounding};
+
+let titiler = Rescale::new(0.0, 1000.0).with_rounding(Rounding::Truncate);
+assert_eq!(titiler.to_index(500.0), 127); // 127.5 truncates
+assert_eq!(Rescale::new(0.0, 1000.0).to_index(500.0), 128);
+
+let float32 = Rescale::new(0.0, 0.7).with_rounding(Rounding::TruncateF32);
+assert_eq!(float32.to_index(f64::from(0.7_f32)), 255);
+```
 
 ## Features and targets
 

@@ -376,7 +376,6 @@ fn signed_zero_keys_keep_last_stop() {
 
 #[test]
 fn color_at_rescaled_and_batch_apply_match_scalar_lookups() {
-    let rescale = Rescale::new(0.0, 1000.0);
     let values = [
         -10.0f32,
         0.0,
@@ -402,9 +401,13 @@ fn color_at_rescaled_and_batch_apply_match_scalar_lookups() {
         )
         .unwrap(),
         CustomColormap::intervals([(0.0, 128.0, BLACK), (128.0, 256.0, WHITE)]).unwrap(),
+        CustomColormap::intervals([(0.0, 127.5, BLACK), (127.5, 256.0, WHITE)]).unwrap(),
     ];
 
-    for cmap in &maps {
+    for (cmap, rounding) in maps.iter().flat_map(|m| {
+        [Rounding::Nearest, Rounding::Truncate, Rounding::TruncateF32].map(|r| (m, r))
+    }) {
+        let rescale = Rescale::new(0.0, 1000.0).with_rounding(rounding);
         assert_eq!(cmap.view(), cmap.view());
         let mut out = vec![[0u8; 4]; values.len()];
         cmap.apply_f32(&values, &mut out);
@@ -422,15 +425,17 @@ fn color_at_rescaled_and_batch_apply_match_scalar_lookups() {
         cmap.apply_f32_rescaled(&values, rescale, &mut out_rescaled);
         for (&v, &got) in values.iter().zip(&out_rescaled) {
             let expected = cmap.color_at_rescaled(f64::from(v), rescale);
-            assert_eq!(got, expected, "apply_f32_rescaled({v})");
+            assert_eq!(got, expected, "apply_f32_rescaled({v}, {rounding:?})");
             let via_scalar = match cmap.view() {
                 _ if v.is_nan() => [0; 4],
-                ColormapView::Discrete { .. } => {
-                    cmap.color_at(f64::from(rescale.to_index(f64::from(v))))
+                ColormapView::Linear { .. } | ColormapView::Intervals(_)
+                    if rounding == Rounding::Nearest =>
+                {
+                    cmap.color_at(rescale.to_byte(f64::from(v)))
                 }
-                _ => cmap.color_at(rescale.to_byte(f64::from(v))),
+                _ => cmap.color_at(f64::from(rescale.to_index(f64::from(v)))),
             };
-            assert_eq!(expected, via_scalar, "color_at_rescaled({v})");
+            assert_eq!(expected, via_scalar, "color_at_rescaled({v}, {rounding:?})");
         }
     }
 }

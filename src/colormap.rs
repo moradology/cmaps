@@ -441,8 +441,14 @@ impl CustomColormap {
 
     /// Look up `v` after rescaling it into `0..=255`. NaN always returns transparent black.
     ///
-    /// * Discrete: looks up the nearest byte using [`Rescale::to_index`].
-    /// * Linear / Intervals: evaluates [`Self::color_at`] at `rescale.to_byte(v)`.
+    /// * Discrete: looks up the byte [`Rescale::to_index`] gives.
+    /// * Linear / Intervals: with [`Rounding::Nearest`], evaluates [`Self::color_at`] at the
+    ///   unrounded `rescale.to_byte(v)`; with a truncating [`Rounding`], at
+    ///   `rescale.to_index(v)`, as rio-tiler's `apply_cmap` sees the `uint8` array.
+    ///
+    /// So with [`Rounding::Truncate`] or [`Rounding::TruncateF32`] this is
+    /// `self.color_at(f64::from(rescale.to_index(v)))` for every kind of map: TiTiler's
+    /// `rescale` followed by its colormap, except that a NaN `v` stays transparent.
     #[inline]
     pub fn color_at_rescaled(&self, v: f64, rescale: Rescale) -> [u8; 4] {
         if v.is_nan() {
@@ -450,8 +456,8 @@ impl CustomColormap {
         }
         match &self.repr {
             Repr::Discrete { dense, .. } => dense.rgba_at(rescale.to_index(v)),
-            Repr::Linear { stops, interp } => lerp_stops(stops, interp, rescale.to_byte(v)),
-            Repr::Intervals(spans) => spans.lookup(rescale.to_byte(v)),
+            Repr::Linear { stops, interp } => lerp_stops(stops, interp, rescale.key(v)),
+            Repr::Intervals(spans) => spans.lookup(rescale.key(v)),
         }
     }
 
@@ -515,10 +521,10 @@ impl CustomColormap {
     /// Apply this colormap with `rescale` to a slice of `f32` values into `dst`, hoisting
     /// representation dispatch outside the pixel loop.
     ///
-    /// NaN pixels become transparent black, even for a degenerate range.
-    /// Each value is widened to `f64` as in [`Self::color_at_rescaled`], without snapping
-    /// endpoints. Discrete maps round to the nearest byte (ties up). Linear ramps and
-    /// intervals use the unrounded byte coordinate.
+    /// Every element produces the same RGBA8 colour as
+    /// `self.color_at_rescaled(f64::from(v), rescale)`: values widen to `f64` without
+    /// snapping endpoints, NaN pixels become transparent black (even for a degenerate range),
+    /// and `rescale`'s [`Rounding`] picks the key.
     ///
     /// # Panics
     ///
@@ -531,12 +537,30 @@ impl CustomColormap {
             src.len(),
             dst.len()
         );
+        // One copy of the pixel loops per rounding, so no pixel re-checks the mode.
+        match rescale.rounding() {
+            Rounding::Nearest => {
+                self.apply_rescaled(src, rescale.with_rounding(Rounding::Nearest), dst)
+            }
+            Rounding::Truncate => {
+                self.apply_rescaled(src, rescale.with_rounding(Rounding::Truncate), dst)
+            }
+            Rounding::TruncateF32 => {
+                self.apply_rescaled(src, rescale.with_rounding(Rounding::TruncateF32), dst)
+            }
+        }
+    }
+
+    /// The pixel loops of [`Self::apply_f32_rescaled`], inlined into each of its arms so
+    /// `rescale.rounding()` is a constant there.
+    #[inline(always)]
+    fn apply_rescaled(&self, src: &[f32], rescale: Rescale, dst: &mut [[u8; 4]]) {
         // Degenerate ranges map even NaN to zero, so preserve missing pixels explicitly.
-        let byte = |v: f32| {
+        let key = |v: f32| {
             if v.is_nan() {
                 f64::NAN
             } else {
-                rescale.to_byte(f64::from(v))
+                rescale.key(f64::from(v))
             }
         };
         match &self.repr {
@@ -555,7 +579,7 @@ impl CustomColormap {
                 interp: Interp::Srgb,
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_srgb(stops, byte(v));
+                    *out = lerp_stops_srgb(stops, key(v));
                 }
             }
             Repr::Linear {
@@ -563,12 +587,12 @@ impl CustomColormap {
                 interp: Interp::Oklab(lab),
             } => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = lerp_stops_oklab(stops, lab, byte(v));
+                    *out = lerp_stops_oklab(stops, lab, key(v));
                 }
             }
             Repr::Intervals(spans) => {
                 for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = spans.lookup(byte(v));
+                    *out = spans.lookup(key(v));
                 }
             }
         }
@@ -724,30 +748,104 @@ fn lerp_stops(stops: &[(f64, [u8; 4])], interp: &Interp, x: f64) -> [u8; 4] {
 }
 
 /// A linear map from a value range `[min, max]` onto `0.0..=255.0` (rio-tiler's `rescale`),
-/// kept separate from the colormap it feeds.
+/// kept separate from the colormap it feeds. Its [`Rounding`] decides how a rescaled value
+/// becomes a byte index.
 ///
 /// ```
-/// use cmaps::Rescale;
+/// use cmaps::{Rescale, Rounding};
 ///
 /// let r = Rescale::new(0.0, 1000.0);
 /// assert_eq!(r.to_byte(500.0), 127.5);
 /// assert_eq!(r.to_byte(-5.0), 0.0);
 /// assert_eq!(r.to_index(500.0), 128);
+/// // rio-tiler / TiTiler cast the rescaled array to `uint8`, which truncates.
+/// assert_eq!(r.with_rounding(Rounding::Truncate).to_index(500.0), 127);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rescale {
     min: f64,
     max: f64,
+    rounding: Rounding,
+}
+
+/// How [`Rescale::to_index`] turns a rescaled value in `0.0..=255.0` into a byte index, and
+/// which key [`CustomColormap::color_at_rescaled`] looks up.
+///
+/// rio-tiler (and so TiTiler) rescales in `f64`, stores the result back into the raster's
+/// own array and then casts it to `uint8`, which truncates. The store is exact for integer
+/// and `float64` rasters ([`Self::Truncate`]). A `float32` raster first rounds the value to
+/// the nearest `f32` ([`Self::TruncateF32`]), so a value less than half an `f32` step below
+/// an integer becomes that integer: a `float32` sample equal to a decimal `max` such as
+/// `0.7` gives 255, not 254.
+///
+/// Two TiTiler behaviours are not reproduced in any mode: a reversed range (`min > max`)
+/// stays a reversed scale, where NumPy's `clip` gives every value byte 255, and
+/// [`CustomColormap::color_at_rescaled`] keeps NaN transparent.
+///
+/// ```
+/// use cmaps::{Rescale, Rounding};
+///
+/// let r = Rescale::new(0.0, 0.7);
+/// let top = f64::from(0.7_f32); // 0.699999988..., rescales to 254.999995...
+/// assert_eq!(r.to_index(top), 255);
+/// assert_eq!(r.with_rounding(Rounding::Truncate).to_index(top), 254);
+/// assert_eq!(r.with_rounding(Rounding::TruncateF32).to_index(top), 255);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Rounding {
+    /// Nearest index, ties up: index 0 covers `[0, 0.5)`, interior index `k` covers
+    /// `[k - 0.5, k + 0.5)` and 255 covers `[254.5, 255]`. Linear ramps and intervals look up
+    /// the unrounded [`Rescale::to_byte`] value.
+    #[default]
+    Nearest,
+    /// Truncate toward zero, like rio-tiler's `uint8` cast of an integer or `float64` raster:
+    /// index `k` covers `[k, k + 1)` and 255 covers only `255.0`. Every kind of map looks up
+    /// that index, as `apply_cmap` sees only the `uint8` array.
+    Truncate,
+    /// Round to the nearest `f32`, then truncate, like rio-tiler's `uint8` cast of a
+    /// `float32` raster. Otherwise as [`Self::Truncate`].
+    TruncateF32,
+}
+
+impl Rounding {
+    /// The index for a rescaled value in `0.0..=255.0` (`NaN` gives 0).
+    #[inline(always)]
+    fn index(self, byte: f64) -> u8 {
+        match self {
+            Self::Nearest => byte.round() as u8,
+            Self::Truncate => byte as u8,
+            Self::TruncateF32 => byte as f32 as u8,
+        }
+    }
 }
 
 impl Rescale {
-    /// Map `min` to `0.0` and `max` to `255.0`. `min > max` gives a reversed scale.
+    /// Map `min` to `0.0` and `max` to `255.0`, with [`Rounding::Nearest`]. `min > max` gives
+    /// a reversed scale.
     ///
     /// Degenerate ranges — an empty range (`min == max`) or any non-finite bound (`NaN`,
     /// `±Infinity`) — map every input value consistently to `0.0` (index `0`).
     #[inline(always)]
     pub const fn new(min: f64, max: f64) -> Self {
-        Self { min, max }
+        Self {
+            min,
+            max,
+            rounding: Rounding::Nearest,
+        }
+    }
+
+    /// The same range with `rounding`.
+    #[inline(always)]
+    #[must_use]
+    pub const fn with_rounding(self, rounding: Rounding) -> Self {
+        Self { rounding, ..self }
+    }
+
+    /// How [`Self::to_index`] rounds.
+    #[inline(always)]
+    pub const fn rounding(&self) -> Rounding {
+        self.rounding
     }
 
     /// The value mapped to `0.0`.
@@ -783,12 +881,24 @@ impl Rescale {
         byte.clamp(0.0, 255.0)
     }
 
-    /// Round [`Self::to_byte`] to the nearest index, with ties going up and NaN mapping to 0.
-    /// In byte coordinates, bin 0 covers `[0, 0.5)`, interior bins cover
-    /// `[k - 0.5, k + 0.5)`, and bin 255 covers `[254.5, 255]`.
+    /// [`Self::to_byte`] as a byte index, rounded per [`Self::rounding`]; NaN maps to 0.
+    ///
+    /// With [`Rounding::Nearest`] bin 0 covers `[0, 0.5)`, interior bins cover
+    /// `[k - 0.5, k + 0.5)`, and bin 255 covers `[254.5, 255]`. The truncating modes give the
+    /// byte rio-tiler's `uint8` cast does.
     #[inline]
     pub fn to_index(&self, v: f64) -> u8 {
-        self.to_byte(v).round() as u8
+        self.rounding.index(self.to_byte(v))
+    }
+
+    /// The key ramps and intervals look up for a non-NaN `v`: the unrounded byte with
+    /// [`Rounding::Nearest`], the byte index otherwise.
+    #[inline]
+    fn key(&self, v: f64) -> f64 {
+        match self.rounding {
+            Rounding::Nearest => self.to_byte(v),
+            _ => f64::from(self.to_index(v)),
+        }
     }
 }
 

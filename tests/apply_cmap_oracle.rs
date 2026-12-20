@@ -6,7 +6,11 @@
 //! neither Python nor network.
 //!
 //! Intentional divergences from the reference, all documented here:
-//! * Rescaled indices round half up instead of truncating like a NumPy uint8 cast.
+//! * With the default `Rounding::Nearest`, rescaled indices round half up instead of
+//!   truncating like rio-tiler's uint8 cast (`Rounding::Truncate` / `TruncateF32` match it).
+//! * `color_at_rescaled` keeps NaN transparent; rio-tiler casts an unmasked NaN to byte 0.
+//! * Reversed ranges (`min > max`) are a reversed scale; rio-tiler's `numpy.clip` maps every
+//!   value to `max`, so byte 255. Ranges whose span overflows `f64` still scale here.
 //! * Linear ramps interpolate in `f32` with the ratio computed in `f64` (halving the operands
 //!   when the span overflows), so a result may differ from the exact-rational reference by one
 //!   least-significant bit. rio-tiler itself has no linear primitive (TiTiler builds it with
@@ -17,7 +21,7 @@
 //! * Empty and reversed intervals are rejected here. rio-tiler lets them match nothing.
 #![cfg(feature = "catalog")]
 
-use cmaps::{ColormapName, ColormapSpace, CustomColormap, Rescale};
+use cmaps::{ColormapName, ColormapSpace, CustomColormap, Rescale, Rounding};
 
 const ORACLE: &str = include_str!("data/apply_cmap_oracle.txt");
 
@@ -38,6 +42,24 @@ fn rgba_list(hex: &str) -> Vec<[u8; 4]> {
 
 fn floats(s: &str) -> Vec<f64> {
     s.split(',').map(|p| p.parse().unwrap()).collect()
+}
+
+/// `key:rrggbbaa,...` discrete entries.
+fn discrete_entries(s: &str) -> impl Iterator<Item = (i64, [u8; 4])> + Clone + '_ {
+    s.split(',').map(|e| {
+        let (k, c) = e.split_once(':').unwrap();
+        (k.parse().unwrap(), rgba(c))
+    })
+}
+
+/// `lo:hi:rrggbbaa,...` interval spans.
+fn interval_spans(s: &str) -> impl Iterator<Item = (f64, f64, [u8; 4])> + Clone + '_ {
+    s.split(',').map(|e| {
+        let mut f = e.split(':');
+        let lo = f.next().unwrap().parse().unwrap();
+        let hi = f.next().unwrap().parse().unwrap();
+        (lo, hi, rgba(f.next().unwrap()))
+    })
 }
 
 /// `(kind, [field, ...])` for every case line.
@@ -70,11 +92,7 @@ fn discrete_maps_match_apply_cmap_including_nodata_keys() {
     let cases = cases("discrete");
     assert!(!cases.is_empty());
     for case in cases {
-        let entries = case[0].split(',').map(|e| {
-            let (k, c) = e.split_once(':').unwrap();
-            (k.parse::<i64>().unwrap(), rgba(c))
-        });
-        let cmap = CustomColormap::discrete(entries).unwrap();
+        let cmap = CustomColormap::discrete(discrete_entries(case[0])).unwrap();
         for (p, want) in floats(case[1]).into_iter().zip(rgba_list(case[2])) {
             assert_eq!(cmap.color_at(p), want, "discrete {} key {p:e}", case[0]);
         }
@@ -86,12 +104,7 @@ fn interval_maps_match_apply_cmap() {
     let cases = cases("intervals");
     assert!(!cases.is_empty());
     for case in cases {
-        let spans = case[0].split(',').map(|e| {
-            let mut f = e.split(':');
-            let lo = f.next().unwrap().parse::<f64>().unwrap();
-            let hi = f.next().unwrap().parse::<f64>().unwrap();
-            (lo, hi, rgba(f.next().unwrap()))
-        });
+        let spans = interval_spans(case[0]);
         if spans.clone().any(|(lo, hi, _)| lo >= hi) {
             assert_eq!(
                 CustomColormap::intervals(spans).unwrap_err().kind(),
@@ -139,6 +152,68 @@ fn rescale_matches_the_exact_reference_index_for_index() {
         let want: Vec<u8> = case[2].split(',').map(|v| v.parse().unwrap()).collect();
         for (p, want) in floats(case[1]).into_iter().zip(want) {
             assert_eq!(r.to_index(p), want, "rescale {} value {p:e}", case[0]);
+        }
+    }
+}
+
+/// TiTiler's `rescale` then `colormap` (rio-tiler's real `ImageData.rescale` and `apply_cmap`):
+/// `Rounding::Truncate` for float64 rasters, `Rounding::TruncateF32` for float32 ones.
+#[test]
+fn truncating_rescale_matches_the_rio_tiler_pipeline() {
+    let cases = cases("pipeline");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let [dtype, range, map] = case[0].splitn(3, ' ').collect::<Vec<_>>()[..] else {
+            panic!("bad case {}", case[0]);
+        };
+        let rounding = match dtype {
+            "float64" => Rounding::Truncate,
+            "float32" => Rounding::TruncateF32,
+            _ => panic!("unknown dtype {dtype}"),
+        };
+        let (lo, hi) = range.split_once(',').unwrap();
+        let r = Rescale::new(lo.parse().unwrap(), hi.parse().unwrap()).with_rounding(rounding);
+        let probes = floats(case[1]);
+        let bytes = case[2].split(',').map(|b| b.parse::<u8>().unwrap());
+        let want = rgba_list(case[3]);
+        assert_eq!(probes.len(), want.len());
+        for (&p, byte) in probes.iter().zip(bytes) {
+            assert_eq!(r.to_index(p), byte, "{} value {p:e}", case[0]);
+        }
+        // Float32 probes are exact `f32`s, so the batch APIs see the same rasters.
+        let src: Vec<f32> = probes.iter().map(|&p| p as f32).collect();
+        let (kind, entries) = map.split_once(':').unwrap();
+        if kind == "named" {
+            let lut = entries.parse::<ColormapName>().unwrap().lut();
+            let mut batch = vec![0; 4 * src.len()];
+            lut.apply_f32(&src, r, &mut batch);
+            for (i, (&p, want)) in probes.iter().zip(want).enumerate() {
+                assert_eq!(lut.rgba_at(r.to_index(p)), want, "{} value {p:e}", case[0]);
+                if dtype == "float32" && p.is_finite() {
+                    assert_eq!(batch[4 * i..4 * i + 4], want, "{} batch {p:e}", case[0]);
+                }
+            }
+            continue;
+        }
+        let cmap = match kind {
+            "discrete" => CustomColormap::discrete(discrete_entries(entries)),
+            "intervals" => CustomColormap::intervals(interval_spans(entries)),
+            _ => panic!("unknown map {map}"),
+        }
+        .unwrap();
+        let mut batch = vec![[0; 4]; src.len()];
+        cmap.apply_f32_rescaled(&src, r, &mut batch);
+        for ((&p, want), got) in probes.iter().zip(want).zip(batch) {
+            let want = if p.is_nan() { [0; 4] } else { want };
+            assert_eq!(
+                cmap.color_at_rescaled(p, r),
+                want,
+                "{} value {p:e}",
+                case[0]
+            );
+            if dtype == "float32" {
+                assert_eq!(got, want, "{} batch {p:e}", case[0]);
+            }
         }
     }
 }
