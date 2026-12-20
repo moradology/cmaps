@@ -15,6 +15,11 @@ mod json;
 /// are finite, sorted and unique, interval bounds are not NaN, and discrete keys `0..=255` live
 /// only in the dense table.
 ///
+/// An interval map also holds a 256-entry table of its colours at the whole-byte keys
+/// `0..=255`, which adds 1 KiB to every interval map. With a truncating [`Rounding`],
+/// [`Self::color_at_rescaled`] and [`Self::apply_f32_rescaled`] look those keys up with one
+/// index, as they do for discrete maps, instead of searching the spans.
+///
 /// ```
 /// use cmaps::{ColormapSpace, CustomColormap, Rescale};
 ///
@@ -52,29 +57,65 @@ enum Repr {
     Intervals(Intervals),
 }
 
-/// Interval spans as given, plus a flattened lookup table built from them.
+/// Interval spans as given, plus lookup tables built from them.
 ///
 /// `bounds` holds the distinct, ascending, non-NaN span bounds.
 /// `colors[j]` is the colour of keys with exactly `j` bounds `<= key`: `colors[0]` (below every
 /// bound) and `colors[bounds.len()]` (at or above the last) are transparent, and
 /// `colors[j]` is the last-wins colour of `[bounds[j - 1], bounds[j])` otherwise. NaN has no
 /// bound `<= key`, so it lands in `colors[0]`.
-#[derive(Debug, Clone, PartialEq)]
+/// `byte_colors[i]` is `lookup(f64::from(i))` packed as `u32::from_le_bytes`: the colour of
+/// every key a truncating [`Rescale`] gives, like the dense table of a discrete map.
+#[derive(Clone)]
 struct Intervals {
     spans: Vec<(f64, f64, [u8; 4])>,
     bounds: Vec<f64>,
     colors: Vec<[u8; 4]>,
+    byte_colors: Box<[u32; 256]>,
+}
+
+/// Every other field is derived from `spans`.
+impl PartialEq for Intervals {
+    fn eq(&self, other: &Self) -> bool {
+        self.spans == other.spans
+    }
+}
+
+impl std::fmt::Debug for Intervals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Intervals")
+            .field("spans", &self.spans)
+            .field("bounds", &self.bounds)
+            .field("colors", &self.colors)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Intervals {
     /// `spans` must have strictly increasing bounds within each pair.
     fn new(spans: Vec<(f64, f64, [u8; 4])>) -> Self {
+        let (bounds, colors) = Self::flatten(&spans);
+        let mut intervals = Self {
+            spans,
+            bounds,
+            colors,
+            byte_colors: Box::new([0; 256]),
+        };
+        for i in 0..=255u8 {
+            intervals.byte_colors[usize::from(i)] =
+                u32::from_le_bytes(intervals.lookup(f64::from(i)));
+        }
+        intervals
+    }
+
+    /// `bounds` and `colors` for `spans`.
+    fn flatten(spans: &[(f64, f64, [u8; 4])]) -> (Vec<f64>, Vec<[u8; 4]>) {
         // Half-open spans may share an endpoint. For sorted, disjoint input
         // we can emit the same table in one pass without sorting or a sweep.
         if spans.windows(2).all(|pair| pair[0].1 <= pair[1].0) {
             let mut bounds = Vec::with_capacity(2 * spans.len());
             let mut colors = Vec::with_capacity(2 * spans.len() + 1);
-            for &(lo, hi, color) in &spans {
+            for &(lo, hi, color) in spans {
                 if bounds.last() != Some(&lo) {
                     // Below the first span or in a gap. Canonicalise signed zero.
                     bounds.push(lo + 0.0);
@@ -84,11 +125,7 @@ impl Intervals {
                 colors.push(color);
             }
             colors.push([0; 4]);
-            return Self {
-                spans,
-                bounds,
-                colors,
-            };
+            return (bounds, colors);
         }
 
         // `+ 0.0` canonicalises -0.0, which compares equal to 0.0.
@@ -118,16 +155,18 @@ impl Intervals {
                 colors[k + 1] = spans[i].2;
             }
         }
-        Self {
-            spans,
-            bounds,
-            colors,
-        }
+        (bounds, colors)
     }
 
     #[inline]
     fn lookup(&self, key: f64) -> [u8; 4] {
         self.colors[self.bounds.partition_point(|&b| b <= key)]
+    }
+
+    /// `self.lookup(f64::from(byte))`, read from the table.
+    #[inline]
+    fn lookup_byte(&self, byte: u8) -> [u8; 4] {
+        self.byte_colors[usize::from(byte)].to_le_bytes()
     }
 
     #[inline]
@@ -358,7 +397,8 @@ impl CustomColormap {
     /// infinite for open-ended spans; when several spans contain a key, the last one wins, and
     /// keys in no span map to transparent black.
     /// Construction takes `O(n)` for sorted, non-overlapping spans and `O(n log n)`
-    /// otherwise. Lookup takes `O(log n)` in either case.
+    /// otherwise. Lookup takes `O(log n)` in either case, except that a rescaled lookup with a
+    /// truncating [`Rounding`] reads a 256-entry table built here (1 KiB per map).
     ///
     /// Errors: [`ColormapErrorKind::Empty`] for no spans, [`ColormapErrorKind::TooManyEntries`]
     /// for more than [`Self::MAX_ENTRIES`], and [`ColormapErrorKind::InvalidEntry`] unless
@@ -457,7 +497,12 @@ impl CustomColormap {
         match &self.repr {
             Repr::Discrete { dense, .. } => dense.rgba_at(rescale.to_index(v)),
             Repr::Linear { stops, interp } => lerp_stops(stops, interp, rescale.key(v)),
-            Repr::Intervals(spans) => spans.lookup(rescale.key(v)),
+            Repr::Intervals(spans) => match rescale.rounding() {
+                Rounding::Nearest => spans.lookup(rescale.to_byte(v)),
+                Rounding::Truncate | Rounding::TruncateF32 => {
+                    spans.lookup_byte(rescale.to_index(v))
+                }
+            },
         }
     }
 
@@ -564,16 +609,7 @@ impl CustomColormap {
             }
         };
         match &self.repr {
-            Repr::Discrete { dense, .. } => {
-                let table = dense.rgba_u32();
-                for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = if v.is_nan() {
-                        [0; 4]
-                    } else {
-                        table[usize::from(rescale.to_index(f64::from(v)))].to_le_bytes()
-                    };
-                }
-            }
+            Repr::Discrete { dense, .. } => apply_indexed(dense.rgba_u32(), src, rescale, dst),
             Repr::Linear {
                 stops,
                 interp: Interp::Srgb,
@@ -590,11 +626,16 @@ impl CustomColormap {
                     *out = lerp_stops_oklab(stops, lab, key(v));
                 }
             }
-            Repr::Intervals(spans) => {
-                for (&v, out) in src.iter().zip(dst.iter_mut()) {
-                    *out = spans.lookup(key(v));
+            Repr::Intervals(spans) => match rescale.rounding() {
+                Rounding::Nearest => {
+                    for (&v, out) in src.iter().zip(dst.iter_mut()) {
+                        *out = spans.lookup(key(v));
+                    }
                 }
-            }
+                Rounding::Truncate | Rounding::TruncateF32 => {
+                    apply_indexed(&spans.byte_colors, src, rescale, dst)
+                }
+            },
         }
     }
 
@@ -625,6 +666,19 @@ impl CustomColormap {
             Repr::Discrete { dense, sparse } if sparse.is_empty() => Some(dense),
             _ => None,
         }
+    }
+}
+
+/// Colour each `src` pixel with `table[rescale.to_index(v)]` (packed as
+/// `u32::from_le_bytes`); NaN pixels are transparent black.
+#[inline(always)]
+fn apply_indexed(table: &[u32; 256], src: &[f32], rescale: Rescale, dst: &mut [[u8; 4]]) {
+    for (&v, out) in src.iter().zip(dst.iter_mut()) {
+        *out = if v.is_nan() {
+            [0; 4]
+        } else {
+            table[usize::from(rescale.to_index(f64::from(v)))].to_le_bytes()
+        };
     }
 }
 
